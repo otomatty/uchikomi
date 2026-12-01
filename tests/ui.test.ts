@@ -250,7 +250,14 @@ test('phrase form rejects conflicting reading, and duplicate save-to-practice us
   await openAdd();await fillPhrase('テスト用のペアルック','ぺあるっく','pearukku');await click(button('保存して復習'));
   await settled(()=>!!document.querySelector('[data-testid="practice-start"]'));
   assert.equal((await db.getData()).phrases.length,1);
+  // Before the set starts the keyword is covered (kept in layout but invisible) and the queue is redacted.
+  assert.ok(query('.typing-phrase').classList.contains('concealed'));
+  assert.match(query('[data-testid="phrase-cover"]').textContent??'',/開始すると表示/);
+  assert.ok(query('.practice-queue').classList.contains('concealed'));
   await click(query('[data-testid="practice-start"]'));await settled(()=>!!document.querySelector('.roman-line .cursor'));
+  assert.equal(document.querySelector('[data-testid="phrase-cover"]'),null);
+  assert.equal(query('.typing-phrase').classList.contains('concealed'),false);
+  assert.equal(query('.practice-queue').classList.contains('concealed'),false);
   assert.equal(query('[data-testid="live-kps"]').textContent,'0key/s');
   await type('pearukku');await settled(()=>document.querySelector('.practice-count > span')?.textContent==='02');
   // Real-time keys per second: every key of the word falls inside the last second.
