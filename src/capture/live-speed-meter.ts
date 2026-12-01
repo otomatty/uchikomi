@@ -17,7 +17,10 @@ export function placeMeter(canvas: Box, meter: { width: number; height: number }
   const beside = right + GAP;
   if (beside + meter.width <= viewport.width - EDGE) return { x: beside, y: Math.max(EDGE, canvas.y) };
   if (allowInside && canvas.width > meter.width + 16 && canvas.height > meter.height + 16) {
-    return { x: right - meter.width - 8, y: Math.max(EDGE, canvas.y) + 8 };
+    // Keep it on screen when the game extends past the viewport's right edge.
+    const x = Math.max(Math.max(EDGE, canvas.x) + 8, Math.min(right, viewport.width) - meter.width - 8);
+    if (x + meter.width > viewport.width - EDGE + 0.5) return null;
+    return { x, y: Math.max(EDGE, canvas.y) + 8 };
   }
   return null;
 }

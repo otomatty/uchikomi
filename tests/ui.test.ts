@@ -143,6 +143,22 @@ test('weak word practice selects verified whole words with repeated misses or co
   const practiced = (await db.getData()).attempts.filter(attempt => attempt.sessionId !== 'observed');
   assert.equal(practiced.length, 5);
   assert.deepEqual(new Set(practiced.map(attempt => attempt.phraseId)), new Set([missed.id, slow.id]));
+
+  // Keyboard "もう1セット": a Space pressed right after the final word does not skip the summary,
+  // then Space (or Enter) restarts the same set once saving has finished.
+  const press = async (key: string, code: string) => act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(new browserWindow.KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true }));
+    await delay(0);
+  });
+  await press(' ', 'Space');
+  assert.ok(document.querySelector('[data-testid="practice-complete"]'), 'an immediate key keeps the result visible');
+  await settled(() => !!document.querySelector('[data-testid="again-hint"]'));
+  assert.equal(button('もう1セット').getAttribute('aria-keyshortcuts'), 'Space Enter');
+  await act(async () => { await delay(550); });
+  await press('Enter', 'Enter');
+  await settled(() => !document.querySelector('[data-testid="practice-complete"]') && !!document.querySelector('[data-testid="practice-start"]'), 'Enter did not start another set');
+  assert.equal(document.querySelectorAll('.practice-queue > span').length > 1, true);
+  assert.equal(query('.practice-count > span').textContent, '01');
 });
 
 test('practice a weak clause alone, retain its parent on backup restore, and reopen the same drill from the panel link', async () => {

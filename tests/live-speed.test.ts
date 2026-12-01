@@ -37,6 +37,9 @@ test('meter is placed outside the game when there is room, inside only when allo
   assert.equal(placeMeter(full, meter, viewport, false), null, 'tab capture never covers the game');
   assert.deepEqual(placeMeter(full, meter, viewport, true), { x: 1092, y: 12 });
   assert.equal(placeMeter({ x: 0, y: 0, width: 0, height: 0 }, meter, viewport, true), null);
+  // A game wider than the viewport keeps the inside meter visible at the viewport's right edge.
+  assert.deepEqual(placeMeter({ x: 0, y: 0, width: 960, height: 800 }, meter, { width: 600, height: 800 }, true), { x: 492, y: 12 });
+  assert.equal(placeMeter({ x: 0, y: 0, width: 960, height: 800 }, meter, { width: 100, height: 800 }, true), null);
 });
 
 test('meter renders the current rate in a pointer-transparent shadow root and hides without a game', () => {
