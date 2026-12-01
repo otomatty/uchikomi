@@ -143,6 +143,22 @@ test('weak word practice selects verified whole words with repeated misses or co
   const practiced = (await db.getData()).attempts.filter(attempt => attempt.sessionId !== 'observed');
   assert.equal(practiced.length, 5);
   assert.deepEqual(new Set(practiced.map(attempt => attempt.phraseId)), new Set([missed.id, slow.id]));
+
+  // Keyboard "もう1セット": a Space pressed right after the final word does not skip the summary,
+  // then Space (or Enter) restarts the same set once saving has finished.
+  const press = async (key: string, code: string) => act(async () => {
+    (document.activeElement ?? document.body).dispatchEvent(new browserWindow.KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true }));
+    await delay(0);
+  });
+  await press(' ', 'Space');
+  assert.ok(document.querySelector('[data-testid="practice-complete"]'), 'an immediate key keeps the result visible');
+  await settled(() => !!document.querySelector('[data-testid="again-hint"]'));
+  assert.equal(button('もう1セット').getAttribute('aria-keyshortcuts'), 'Space Enter');
+  await act(async () => { await delay(550); });
+  await press('Enter', 'Enter');
+  await settled(() => !document.querySelector('[data-testid="practice-complete"]') && !!document.querySelector('[data-testid="practice-start"]'), 'Enter did not start another set');
+  assert.equal(document.querySelectorAll('.practice-queue > span').length > 1, true);
+  assert.equal(query('.practice-count > span').textContent, '01');
 });
 
 test('practice a weak clause alone, retain its parent on backup restore, and reopen the same drill from the panel link', async () => {
@@ -234,8 +250,24 @@ test('phrase form rejects conflicting reading, and duplicate save-to-practice us
   await openAdd();await fillPhrase('テスト用のペアルック','ぺあるっく','pearukku');await click(button('保存して復習'));
   await settled(()=>!!document.querySelector('[data-testid="practice-start"]'));
   assert.equal((await db.getData()).phrases.length,1);
+  // Before the set starts the keyword is covered (kept in layout but invisible) and the queue is redacted.
+  assert.ok(query('.typing-phrase').classList.contains('concealed'));
+  assert.match(query('[data-testid="phrase-cover"]').textContent??'',/開始すると表示/);
+  assert.ok(query('.practice-queue').classList.contains('concealed'));
   await click(query('[data-testid="practice-start"]'));await settled(()=>!!document.querySelector('.roman-line .cursor'));
-  await type('pearukku');await settled(()=>document.querySelector('.practice-count > span')?.textContent==='02');
+  assert.equal(document.querySelector('[data-testid="phrase-cover"]'),null);
+  assert.equal(query('.typing-phrase').classList.contains('concealed'),false);
+  assert.equal(query('.practice-queue').classList.contains('concealed'),false);
+  assert.equal(query('[data-testid="live-kps"]').textContent,'0key/s');
+  // Real-time keys per second: hold the meter's monotonic clock so all 8 keys fall in one second
+  // regardless of how slowly the test runner dispatches them.
+  const realNow=performance.now.bind(performance),frozen=realNow();
+  performance.now=()=>frozen;
+  try{await type('pearukku');}
+  finally{performance.now=realNow;}
+  // Wait with the real clock restored, so settled() can still time out.
+  await settled(()=>document.querySelector('.practice-count > span')?.textContent==='02');
+  assert.equal(query('[data-testid="live-peak"]').textContent,'最高 8');
   const data=await db.getData();assert.equal(data.attempts.length,1);assert.equal(data.attempts[0].phraseId,canonical.id);
   assert.ok(data.sessions.some(s=>s.id===data.attempts[0].sessionId));
 });

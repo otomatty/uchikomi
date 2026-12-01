@@ -73,3 +73,25 @@ test('a corrupt explicitly stored shortcut is not silently treated as an allowed
   await updateSettings({ replayShortcut: 'Escape' });
   assert.equal((await getSettings()).replayShortcut, 'Escape');
 });
+
+test('the live speed meter preference defaults on for older records and rejects malformed backups', async () => {
+  const { liveSpeed: _, ...legacy } = DEFAULT_SETTINGS;
+  await writeRawSettings({ ...legacy, autoRecord: false });
+  assert.equal((await getSettings()).liveSpeed, true);
+  await updateSettings({ liveSpeed: false });
+  assert.equal((await getSettings()).liveSpeed, false);
+  const backup = await exportData();
+  await clearData(); await importData(JSON.parse(JSON.stringify(backup)));
+  assert.equal((await getSettings()).liveSpeed, false);
+  const { liveSpeed: __, ...older } = backup.settings;
+  await importData({ ...backup, settings: older });
+  assert.equal((await getSettings()).liveSpeed, true);
+  await assert.rejects(importData({ ...backup, settings: { ...backup.settings, liveSpeed: 'yes' } as any }));
+  assert.equal((await getSettings()).liveSpeed, true);
+  // A malformed stored value is rejected on read as well, like the replay key.
+  await writeRawSettings({ ...DEFAULT_SETTINGS, liveSpeed: 'yes' });
+  await assert.rejects(getSettings(), /打鍵速度の表示設定/);
+  await assert.rejects(getData(), /打鍵速度の表示設定/);
+  await writeRawSettings({ ...DEFAULT_SETTINGS, liveSpeed: false });
+  assert.equal((await getSettings()).liveSpeed, false);
+});
