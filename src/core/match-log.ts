@@ -18,9 +18,10 @@ export type MatchOutcome = 'new' | 'merged' | 'same-id';
  * - roman-bridge: same spelling; one side has no reading and the roman agrees.
  * - no-same-text: no saved keyword has the same normalized spelling.
  * - reading-differs: same spelling exists, but with another reading.
- * - roman-differs: same spelling exists, no reading here, and no roman agrees.
- * - ambiguous-bridge: no reading here; the roman agrees, but several readings
- *   of this spelling exist, so it cannot be attached to one of them.
+ * - roman-differs: same spelling exists, but no known reading is shared with
+ *   it, one side's reading is unknown, and no roman agrees.
+ * - ambiguous-bridge: one side's reading is unknown and the roman agrees, but
+ *   several readings of this spelling exist, so it cannot be attached.
  * - no-reading-key: neither a reading nor roman is available.
  */
 export type MatchRule = 'same-id' | 'text+reading' | 'roman-bridge' | 'no-same-text' | 'reading-differs' | 'roman-differs' | 'ambiguous-bridge' | 'no-reading-key';
@@ -83,24 +84,27 @@ export function editDistance(a: string, b: string, max = MAX_TEXT_DISTANCE): num
 export function explainPhraseMatch(existing: readonly Phrase[], incoming: Phrase, canonicalId: string): Pick<MatchLog, 'normalized' | 'outcome' | 'rule' | 'targetPhraseId' | 'existingCount' | 'nearMisses'> {
   const label = phraseLabel(incoming.text), kana = phraseKana(incoming.reading), roman = normalizeRoman(incoming.roman);
   const normalized = { label, kana, roman };
+  // The pre-save row for this ID is the input itself; the target is always the
+  // row savePhrase actually returned, which may be another (older) keyword
+  // when an edited spelling is consolidated again.
   const sameId = existing.find(row => ownsId(row, incoming.id));
-  const target = sameId ?? (canonicalId !== incoming.id ? existing.find(row => ownsId(row, canonicalId)) : undefined);
+  const target = existing.find(row => row.id === canonicalId) ?? existing.find(row => ownsId(row, canonicalId));
   let outcome: MatchOutcome, rule: MatchRule;
-  if (sameId) { outcome = 'same-id'; rule = 'same-id'; }
+  if (sameId && sameId === target) { outcome = 'same-id'; rule = 'same-id'; }
   else if (canonicalId !== incoming.id) {
     outcome = 'merged';
     rule = kana && target && phraseKana(target.reading) === kana ? 'text+reading' : 'roman-bridge';
   } else {
     outcome = 'new';
-    const sameText = existing.filter(row => phraseLabel(row.text) === label);
+    const sameText = existing.filter(row => row !== sameId && phraseLabel(row.text) === label);
     if (!kana && !roman) rule = 'no-reading-key';
     else if (!sameText.length) rule = 'no-same-text';
-    else if (kana) rule = 'reading-differs';
+    else if (kana && sameText.some(row => phraseKana(row.reading))) rule = 'reading-differs';
     else rule = sameText.some(row => normalizeRoman(row.roman) === roman) ? 'ambiguous-bridge' : 'roman-differs';
   }
   const nearMisses: (NearMiss & { lastSeenAt: number })[] = [];
   for (const row of existing) {
-    if (row === target) continue;
+    if (row === target || row === sameId) continue;
     const rowLabel = phraseLabel(row.text), rowKana = phraseKana(row.reading), rowRoman = normalizeRoman(row.roman);
     const distance = editDistance(label, rowLabel);
     let relation: NearMissRelation | undefined;
@@ -117,14 +121,22 @@ export function explainPhraseMatch(existing: readonly Phrase[], incoming: Phrase
   nearMisses.sort((a, b) => RELATION_ORDER.indexOf(a.relation) - RELATION_ORDER.indexOf(b.relation) ||
     (a.textDistance ?? MAX_TEXT_DISTANCE + 1) - (b.textDistance ?? MAX_TEXT_DISTANCE + 1) || b.lastSeenAt - a.lastSeenAt || a.phraseId.localeCompare(b.phraseId));
   return {
-    normalized, outcome, rule, targetPhraseId: target?.id ?? canonicalId, existingCount: existing.length,
+    normalized, outcome, rule, targetPhraseId: canonicalId, existingCount: existing.length,
     nearMisses: nearMisses.slice(0, MAX_NEAR_MISSES).map(({ lastSeenAt: _, ...miss }) => miss),
   };
 }
 
+let sequence = 0;
+/** The 'at' index orders equal times by primary key, so the ID keeps the save
+ * order within one millisecond instead of sorting by a random UUID. */
+function matchLogId(at: number): string {
+  sequence = (sequence + 1) % 1_000_000;
+  return `${String(Math.max(0, Math.trunc(at))).padStart(15, '0')}-${String(sequence).padStart(6, '0')}-${crypto.randomUUID()}`;
+}
+
 export function buildMatchLog(existing: readonly Phrase[], incoming: Phrase, canonicalId: string, at = Date.now()): MatchLog {
   return {
-    id: crypto.randomUUID(), at, logicVersion: MATCH_LOGIC_VERSION, kind: 'match', stage: 'save',
+    id: matchLogId(at), at, logicVersion: MATCH_LOGIC_VERSION, kind: 'match', stage: 'save',
     input: {
       phraseId: incoming.id, text: incoming.text, reading: incoming.reading, roman: incoming.roman, source: incoming.source,
       confidence: incoming.confidence, verified: incoming.verified, ...(incoming.tags && { tags: [...incoming.tags] }),

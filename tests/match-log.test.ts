@@ -127,3 +127,54 @@ test('upgrading a v3 profile adds the log store and keeps every record',async()=
   const inspect=await requested(indexedDB.open(name));
   try{assert.equal(inspect.version,4);assert.ok(inspect.objectStoreNames.contains('matchLogs'));}finally{inspect.close();}
 });
+
+test('logs saved within the same millisecond keep their save order',async()=>{
+  const realNow=Date.now;Date.now=()=>now;
+  try{for(const id of ['a','b','c','d','e','f','g','h'])await savePhrase(phrase(id,{text:`語${id}`,reading:'',roman:`go${id}`}));}
+  finally{Date.now=realNow;}
+  assert.deepEqual((await getMatchLogs()).map(log=>log.input.phraseId),['a','b','c','d','e','f','g','h']);
+});
+
+test('an edited spelling consolidated into an older keyword logs the keyword it now belongs to',()=>{
+  const older=phrase('older'),edited=phrase('edited',{text:'猫',reading:'ねこ',roman:'neko',capturedAt:now+1});
+  const explained=explainPhraseMatch([older,edited],{...edited,text:'写真',reading:'しゃしん',roman:'syasinn'},'older');
+  assert.equal(explained.outcome,'merged');assert.equal(explained.rule,'text+reading');assert.equal(explained.targetPhraseId,'older');
+  assert.deepEqual(explained.nearMisses,[],'neither the target nor the input itself is a near miss');
+});
+
+test('a same-spelling keyword without a reading and with another roman is not reported as a different reading',()=>{
+  const unknown=phrase('unknown',{reading:'',roman:'syatyoku'});
+  assert.equal(explainPhraseMatch([unknown],phrase('incoming'),'incoming').rule,'roman-differs');
+  assert.equal(explainPhraseMatch([unknown,phrase('known',{reading:'しゃちょく'})],phrase('incoming'),'incoming').rule,'reading-differs');
+});
+
+test('savePhrase logs the canonical keyword returned after an existing row is consolidated again',async()=>{
+  await savePhrase(phrase('older'));
+  const edited=await savePhrase(phrase('edited',{text:'猫',reading:'ねこ',roman:'neko',capturedAt:now+1}));
+  const result=await savePhrase({...edited,text:'写真',reading:'しゃしん',roman:'syasinn',lastSeenAt:now+10});
+  assert.equal(result.id,'older');
+  const last=(await getMatchLogs()).at(-1)!;
+  assert.deepEqual([last.input.phraseId,last.outcome,last.targetPhraseId],['edited','merged','older']);
+});
+
+test('expired logs are not read or exported while no new keyword is saved',async()=>{
+  await savePhrase(phrase('first'));
+  assert.equal((await getMatchLogs()).length,1);
+  assert.deepEqual(await getMatchLogs(Date.now()+MATCH_LOG_RETENTION_MS+1),[]);
+  const realNow=Date.now;Date.now=()=>realNow()+MATCH_LOG_RETENTION_MS+1;
+  try{assert.deepEqual((await exportMatchLogs()).logs,[]);}finally{Date.now=realNow;}
+});
+
+test('a failed log write rolls back only the log and leaks no unhandled rejection',async()=>{
+  const leaked:unknown[]=[],onLeak=(reason:unknown)=>leaked.push(reason);
+  const count=IDBObjectStore.prototype.count,warn=console.warn;
+  process.on('unhandledRejection',onLeak);console.warn=()=>{};
+  IDBObjectStore.prototype.count=function(){if(this.name==='matchLogs')throw new Error('log count failed');return count.apply(this,arguments as any);};
+  try{
+    assert.equal((await savePhrase(phrase('kept'))).id,'kept');
+    await new Promise(resolve=>setTimeout(resolve,20));
+  }finally{IDBObjectStore.prototype.count=count;console.warn=warn;process.off('unhandledRejection',onLeak);}
+  assert.deepEqual(leaked,[]);
+  assert.deepEqual((await getData()).phrases.map(row=>row.id),['kept']);
+  assert.deepEqual(await getMatchLogs(),[]);
+});

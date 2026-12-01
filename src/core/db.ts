@@ -143,18 +143,21 @@ async function recordMatch(existing:readonly Phrase[],phrase:Phrase,canonicalId:
 }
 async function appendMatchLog(log:MatchLog):Promise<void> {
   const database=await db(),tx=database.transaction('matchLogs','readwrite'),done=complete(tx),store=tx.objectStore('matchLogs'),byTime=store.index('at');
-  store.put(log);
-  const expired=await request<IDBValidKey[]>(byTime.getAllKeys(IDBKeyRange.upperBound(log.at-MATCH_LOG_RETENTION_MS,true)));
-  for(const key of expired)store.delete(key);
-  // Requests run in order, so this count already excludes the expired rows.
-  const overflow=await request(store.count())-MAX_MATCH_LOGS;
-  if(overflow>0)for(const key of await request<IDBValidKey[]>(byTime.getAllKeys(null,overflow)))store.delete(key);
-  await done;
+  try{
+    store.put(log);
+    const expired=await request<IDBValidKey[]>(byTime.getAllKeys(IDBKeyRange.upperBound(log.at-MATCH_LOG_RETENTION_MS,true)));
+    for(const key of expired)store.delete(key);
+    // Requests run in order, so this count already excludes the expired rows.
+    const overflow=await request(store.count())-MAX_MATCH_LOGS;
+    if(overflow>0)for(const key of await request<IDBValidKey[]>(byTime.getAllKeys(null,overflow)))store.delete(key);
+    await done;
+  }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
 }
-/** Duplicate decisions recorded on this device, oldest first. */
-export async function getMatchLogs():Promise<MatchLog[]> {
+/** Duplicate decisions within the retention period, oldest first. Rows that
+ * expired while no keyword was saved are excluded even before they are pruned. */
+export async function getMatchLogs(now=Date.now()):Promise<MatchLog[]> {
   const database=await db(),tx=database.transaction('matchLogs','readonly'),done=complete(tx);
-  const logs=await request<MatchLog[]>(tx.objectStore('matchLogs').index('at').getAll());await done;return logs;
+  const logs=await request<MatchLog[]>(tx.objectStore('matchLogs').index('at').getAll(IDBKeyRange.lowerBound(now-MATCH_LOG_RETENTION_MS)));await done;return logs;
 }
 export async function exportMatchLogs():Promise<MatchLogExport> {
   return {format:'uchikomi-match-logs',version:1,exportedAt:Date.now(),logicVersion:MATCH_LOGIC_VERSION,logs:await getMatchLogs()};
