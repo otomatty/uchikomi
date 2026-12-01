@@ -60,6 +60,10 @@ The permitted content script selects the largest visible game canvas and uses th
 
 `CaptureStatus.source?:'canvas'|'tab'` describes the active path. Optional `frameId`, `documentId` and `documentToken` belong to the background's owner record; offscreen status updates cannot replace them or revive an old capture. Startup cancellation waits for its transition before draining/closing the offscreen document. Late frames, decoded images and worker notifications cannot attach to a newer session. More than 300 ms without a frame breaks the typing boundary. A repeated or stopped image cannot serve as another independent result-score observation.
 
+## Live typing speed
+
+`core/live-speed.ts` reports keys pressed in the most recent second (mistakes included) and the best such second; it decays to 0 without new keys. `Settings.liveSpeed:boolean` controls the meter beside the 寿司打 game; missing legacy values default to `true` and malformed explicit values reject the settings/import write. Background sends it with `replayShortcut` in READY replies, `UCHI_CAPTURE_ENABLE` and `UCHI_REPLAY_SETTINGS`; a startup notice wins over a stale READY value. The content meter is display-only: a pointer-transparent element in its own shadow root, placed outside the game canvas when space allows and inside only for canvas capture (never over pixels a tab capture reads). It does not alter recorded keys. The practice view always shows the same live value.
+
 ## Keyboard replay
 
 `Settings.replayShortcut` accepts `'Escape' | 'Shift+Enter' | 'F2'`. Missing legacy settings default to `'Escape'`; malformed explicit values reject the entire settings/import write. `core/shortcuts.ts` provides the shared options, validation, labels and modifier-exact event matching. Default/native Escape is never cancelled or synthesized. The game shows that key below its replay button. Selecting a custom key does not disable the native key.

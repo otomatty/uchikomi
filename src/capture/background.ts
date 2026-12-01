@@ -170,10 +170,10 @@ async function startCapture() {
     const settings = await getSettings();
     if (cancelStart) return { ok: true, status };
     let enabled: { ok?: boolean; documentToken?: string } | undefined;
-    try { enabled = await chrome.tabs.sendMessage(tab.id, { type: 'UCHI_CAPTURE_ENABLE', sessionId, replayShortcut: settings.replayShortcut }); }
+    try { enabled = await chrome.tabs.sendMessage(tab.id, { type: 'UCHI_CAPTURE_ENABLE', sessionId, replayShortcut: settings.replayShortcut, liveSpeed: settings.liveSpeed }); }
     catch {
       await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] });
-      enabled = await chrome.tabs.sendMessage(tab.id, { type: 'UCHI_CAPTURE_ENABLE', sessionId, replayShortcut: settings.replayShortcut });
+      enabled = await chrome.tabs.sendMessage(tab.id, { type: 'UCHI_CAPTURE_ENABLE', sessionId, replayShortcut: settings.replayShortcut, liveSpeed: settings.liveSpeed });
     }
     if (!enabled) throw new Error('寿司打を再読み込みして、もう一度記録してください。');
     if (typeof enabled.documentToken === 'string') status = { ...status, documentToken: enabled.documentToken };
@@ -211,7 +211,7 @@ async function startCanvas(sender: chrome.runtime.MessageSender, documentToken: 
     if (['recording', 'starting'].includes(previous.state)) {
       if (!ownsCanvas(previous, sender, { documentToken }, false)) return { ok: true, busy: true };
       const latest = await getSettings();
-      return cancelStart ? { ok: true, busy: true } : { ok: true, sessionId: previous.sessionId, replayShortcut: latest.replayShortcut };
+      return cancelStart ? { ok: true, busy: true } : { ok: true, sessionId: previous.sessionId, replayShortcut: latest.replayShortcut, liveSpeed: latest.liveSpeed };
     }
     const tab = await chrome.tabs.get(sender.tab!.id!).catch(() => null);
     if (!tab?.active || !isAllowedGameUrl(tab.url) || cancelStart) return { ok: true, busy: true };
@@ -233,7 +233,7 @@ async function startCanvas(sender: chrome.runtime.MessageSender, documentToken: 
     await chrome.storage.session.set({ gameTabId: tab.id });
     await publish(withOwner(response.status));
     const latest = await getSettings();
-    return cancelStart ? { ok: true, busy: true } : { ok: true, sessionId, replayShortcut: latest.replayShortcut };
+    return cancelStart ? { ok: true, busy: true } : { ok: true, sessionId, replayShortcut: latest.replayShortcut, liveSpeed: latest.liveSpeed };
   } catch (error) {
     const message = conciseError(error);
     // A competing page's failed preference/status read does not own the
@@ -391,7 +391,7 @@ async function refreshReplaySettings() {
   const settings = await getSettings(), current = await loadStatus();
   if (current.tabId && current.sessionId && ['starting', 'recording'].includes(current.state)) {
     await chrome.tabs.sendMessage(current.tabId, { type: 'UCHI_REPLAY_SETTINGS', sessionId: current.sessionId,
-      documentToken: current.documentToken, replayShortcut: settings.replayShortcut }, contentTarget(current)).catch(() => {});
+      documentToken: current.documentToken, replayShortcut: settings.replayShortcut, liveSpeed: settings.liveSpeed }, contentTarget(current)).catch(() => {});
   }
   return { ok: true };
 }

@@ -45,7 +45,9 @@ export interface Rect { x:number; y:number; width:number; height:number; }
 export interface Calibration { japanese:Rect; reading?:Rect; roman:Rect; viewport?:{width:number;height:number}; updatedAt:number; }
 export interface Settings {
  targetScore:number; baselineScore:number; targetDate:string; scoreType:'total';
- sessionLength:number; includeUnverified:boolean; autoRecord:boolean; replayShortcut:ReplayShortcut; calibration?:Calibration;
+ sessionLength:number; includeUnverified:boolean; autoRecord:boolean; replayShortcut:ReplayShortcut;
+ /** Show the real-time keys-per-second meter beside the 寿司打 game. Missing legacy settings mean true. */
+ liveSpeed:boolean; calibration?:Calibration;
 }
 export interface PatternStat {
  pattern:string; count:number; errors:number; errorRate:number; medianMs:number; p90Ms:number;
@@ -68,5 +70,5 @@ export interface CaptureStatus {
 }
 export interface AppData { phrases:Phrase[]; attempts:Attempt[]; sessions:Session[]; settings:Settings; }
 export interface FrameSnapshot { dataUrl:string; width:number; height:number; at:number; }
-export const DEFAULT_SETTINGS:Settings={targetScore:30000,baselineScore:18000,targetDate:'2026-12-25',scoreType:'total',sessionLength:10,includeUnverified:false,autoRecord:true,replayShortcut:'Escape'};
+export const DEFAULT_SETTINGS:Settings={targetScore:30000,baselineScore:18000,targetDate:'2026-12-25',scoreType:'total',sessionLength:10,includeUnverified:false,autoRecord:true,replayShortcut:'Escape',liveSpeed:true};
 export const EMPTY_CAPTURE:CaptureStatus={state:'idle',phraseCount:0};

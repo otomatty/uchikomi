@@ -1,5 +1,6 @@
 import { createCanvasProducer, visibleGameCanvas, type CanvasProducer } from './canvas-producer';
 import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '../core/shortcuts';
+import { createLiveSpeedMeter } from './live-speed-meter';
 
 /** Observe typing; a user-selected result shortcut alone can invoke native replay. */
 (() => {
@@ -21,7 +22,7 @@ import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '..
   let pageHidden = false;
   let gameFocused = false;
   let replayShortcut: ReplayShortcut = 'Escape';
-  let pendingReplaySettings: { sessionId: string; shortcut: ReplayShortcut } | undefined;
+  let pendingReplaySettings: { sessionId: string; shortcut: ReplayShortcut; liveSpeed?: boolean } | undefined;
   let replayPending: object | null = null;
   let replayRevision = 0;
   let lastReplayAt = 0;
@@ -32,6 +33,27 @@ import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '..
     reason: 'hidden' | 'removed' | 'pagehide' | 'error'; error?: string } | undefined;
   let timer: number | undefined;
   let probeTimer: number | undefined;
+  // Real-time keys per second beside the game. Display only: it never reads
+  // or changes the keys sent to the recorder.
+  let liveSpeedEnabled = true;
+  let meterTimer: number | undefined;
+  const meter = createLiveSpeedMeter(document);
+  const now = () => performance.timeOrigin + performance.now();
+  function drawMeter() {
+    const visible = !!sessionId && liveSpeedEnabled && !pageHidden && document.visibilityState === 'visible';
+    meter.update(now(), visible ? captureCanvas : null, captureMode === 'canvas');
+  }
+  function syncMeter() {
+    const active = !!sessionId && liveSpeedEnabled;
+    if (active && meterTimer === undefined) meterTimer = window.setInterval(drawMeter, 100);
+    if (!active && meterTimer !== undefined) { window.clearInterval(meterTimer); meterTimer = undefined; }
+    drawMeter();
+  }
+  function setLiveSpeed(value: unknown) {
+    if (typeof value !== 'boolean' || value === liveSpeedEnabled) return;
+    liveSpeedEnabled = value;
+    syncMeter();
+  }
   const safeSend = async (message: unknown) => {
     try { return await chrome.runtime.sendMessage(message); }
     catch { return undefined; }
@@ -70,6 +92,8 @@ import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '..
     gameFocused = isGameCanvas(document.activeElement);
     if (timer !== undefined) window.clearInterval(timer);
     timer = window.setInterval(flush, 90);
+    meter.reset();
+    syncMeter();
   }
   function disable() {
     ++generation;
@@ -86,6 +110,7 @@ import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '..
     producer?.stop();
     producer = null;
     captureCanvas = null;
+    syncMeter();
   }
   async function acknowledgeEnd() {
     const ending = unconfirmedEnd;
@@ -145,7 +170,9 @@ import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '..
         return;
       }
       captureCanvas = canvas;
-      setReplayShortcut(pendingReplaySettings && pendingReplaySettings.sessionId === reply.sessionId ? pendingReplaySettings.shortcut : reply.replayShortcut);
+      const notice = pendingReplaySettings && pendingReplaySettings.sessionId === reply.sessionId ? pendingReplaySettings : undefined;
+      setReplayShortcut(notice ? notice.shortcut : reply.replayShortcut);
+      setLiveSpeed(notice?.liveSpeed ?? reply.liveSpeed);
       pendingReplaySettings = undefined;
       enableKeys(reply.sessionId, 'canvas');
       const startedSession = reply.sessionId;
@@ -221,7 +248,10 @@ import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '..
       return;
     }
     if (event.key.length !== 1 || !/^[a-zA-Z0-9!?.,\-'/:;()\[\] ]$/.test(event.key)) return;
-    buffer.push({ key: event.key.toLowerCase(), code: event.code, at: performance.timeOrigin + performance.now() });
+    const at = now();
+    buffer.push({ key: event.key.toLowerCase(), code: event.code, at });
+    meter.record(at);
+    if (meterTimer !== undefined) drawMeter();
     if (buffer.length >= 40) flush();
   }
   window.addEventListener('keydown', onKey, { capture: true });
@@ -278,7 +308,9 @@ import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '..
       // visible game may claim manual capture's key/replay ownership.
       const canvas = visibleGameCanvas(document);
       if (!canvas) return;
-      const shortcut = pendingReplaySettings && pendingReplaySettings.sessionId === message.sessionId ? pendingReplaySettings.shortcut : message.replayShortcut;
+      const notice = pendingReplaySettings && pendingReplaySettings.sessionId === message.sessionId ? pendingReplaySettings : undefined;
+      const shortcut = notice ? notice.shortcut : message.replayShortcut;
+      const liveSpeed = notice?.liveSpeed ?? message.liveSpeed;
       pendingReplaySettings = undefined;
       if (captureMode !== 'tab' || sessionId !== message.sessionId) {
         // Also invalidate a pending automatic READY reply before enabling the
@@ -288,15 +320,18 @@ import { isReplayShortcut, matchesReplayShortcut, type ReplayShortcut } from '..
         enableKeys(message.sessionId, 'tab');
       }
       setReplayShortcut(shortcut);
+      setLiveSpeed(liveSpeed);
       sendResponse({ ok: true, documentToken, canvasCount: document.querySelectorAll('canvas').length });
     } else if (message.type === 'UCHI_REPLAY_SETTINGS') {
       if (message.sessionId === sessionId) {
         setReplayShortcut(message.replayShortcut);
+        setLiveSpeed(message.liveSpeed);
         sendResponse({ ok: true });
       } else if (!sessionId && typeof message.sessionId === 'string' && isReplayShortcut(message.replayShortcut)) {
         // A preference notification can arrive before the READY response has
         // installed its session. Keep it so an older response cannot undo it.
-        pendingReplaySettings = { sessionId: message.sessionId, shortcut: message.replayShortcut };
+        pendingReplaySettings = { sessionId: message.sessionId, shortcut: message.replayShortcut,
+          ...(typeof message.liveSpeed === 'boolean' ? { liveSpeed: message.liveSpeed } : {}) };
         sendResponse({ ok: true });
       }
     } else if (message.type === 'UCHI_CAPTURE_DISABLE') {

@@ -93,8 +93,14 @@ test('a visible game starts itself, resumes after visibility, and respects pause
   assert.equal(count('UCHI_CANVAS_READY'), 1, 'opening the game requests recording without a button');
   request('UCHI_CANVAS_PROBE'); request('UCHI_CANVAS_PROBE');
   assert.equal(count('UCHI_CANVAS_READY'), 1, 'a pending start is not duplicated');
-  request('UCHI_REPLAY_SETTINGS', { sessionId: 'initial', replayShortcut: 'F2' });
-  mode = 'ready'; completeReady!({ ok: true, sessionId: 'initial', replayShortcut: 'Escape' }); await settle();
+  request('UCHI_REPLAY_SETTINGS', { sessionId: 'initial', replayShortcut: 'F2', liveSpeed: false });
+  mode = 'ready'; completeReady!({ ok: true, sessionId: 'initial', replayShortcut: 'Escape', liveSpeed: true }); await settle();
+  const meterHost = () => browser.document.querySelector('[data-uchikomi-live-speed]') as any;
+  assert.equal(meterHost(), null, 'The preference notification received during startup also wins for the speed meter');
+  request('UCHI_REPLAY_SETTINGS', { sessionId: 'initial', replayShortcut: 'F2', liveSpeed: true });
+  assert.equal(meterHost()?.style.display, 'block', 'Turning the meter on shows it beside the recording game');
+  assert.equal(meterHost().style.pointerEvents, 'none');
+  assert.equal(meterHost().shadowRoot.querySelector('b').textContent, '0');
   assert.equal(tracks.length, 1);
   assert.equal(count('UCHI_CANVAS_READY'), 1);
   const token = messages[0].documentToken;
@@ -152,6 +158,8 @@ test('a visible game starts itself, resumes after visibility, and respects pause
   const key = new browser.KeyboardEvent('keydown', { key: 'a', code: 'KeyA', bubbles: true });
   Object.defineProperty(key, 'isTrusted', { value: true });
   initialCanvas.dispatchEvent(key);
+  assert.equal(meterHost().shadowRoot.querySelector('b').textContent, '1', 'A recorded typing key appears in the live meter at once');
+  assert.equal(meterHost().shadowRoot.querySelector('i').textContent, '最高 1');
   finishReplay = undefined;
   const beforeHiddenReplay = count('UCHI_CAPTURE_REPLAY');
   press('F2'); await settle(); assert.ok(finishReplay);
@@ -165,6 +173,7 @@ test('a visible game starts itself, resumes after visibility, and respects pause
   assert.equal(messages.find(message => message.type === 'UCHI_CAPTURE_KEYS').documentToken, token);
   assert.equal(messages.find(message => message.type === 'UCHI_CAPTURE_GAP').documentToken, token);
   assert.equal(messages.find(message => message.type === 'UCHI_CANVAS_END').reason, 'hidden');
+  assert.equal(meterHost().style.display, 'none', 'The meter disappears with the recording');
   request('UCHI_CANVAS_PROBE'); await settle();
   assert.equal(count('UCHI_CANVAS_READY'), 1, 'hidden documents never start');
   visibility('visible'); await settle();

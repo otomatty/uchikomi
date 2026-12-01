@@ -235,7 +235,10 @@ test('phrase form rejects conflicting reading, and duplicate save-to-practice us
   await settled(()=>!!document.querySelector('[data-testid="practice-start"]'));
   assert.equal((await db.getData()).phrases.length,1);
   await click(query('[data-testid="practice-start"]'));await settled(()=>!!document.querySelector('.roman-line .cursor'));
+  assert.equal(query('[data-testid="live-kps"]').textContent,'0key/s');
   await type('pearukku');await settled(()=>document.querySelector('.practice-count > span')?.textContent==='02');
+  // Real-time keys per second: every key of the word falls inside the last second.
+  assert.equal(query('[data-testid="live-peak"]').textContent,'最高 8');
   const data=await db.getData();assert.equal(data.attempts.length,1);assert.equal(data.attempts[0].phraseId,canonical.id);
   assert.ok(data.sessions.some(s=>s.id===data.attempts[0].sessionId));
 });
