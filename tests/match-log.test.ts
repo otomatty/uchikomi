@@ -192,3 +192,51 @@ test('a log written by another extension page in the same millisecond stays befo
   const logs=await getMatchLogs(now);
   assert.deepEqual(logs.map(log=>[log.input.phraseId,log.seq]),[['other',41],['later',42],['last',43]]);
 });
+
+test('an asynchronous log write error is contained and the keyword still commits',async()=>{
+  await savePhrase(phrase('first'));
+  const put=IDBObjectStore.prototype.put,warn=console.warn;console.warn=()=>{};
+  // Reusing an existing seq violates the unique index after the request starts.
+  IDBObjectStore.prototype.put=function(value:any,key?:IDBValidKey){return put.call(this,this.name==='matchLogs'?{...value,seq:1}:value,key as IDBValidKey);};
+  try{assert.equal((await savePhrase(phrase('second',{text:'猫',reading:'ねこ',roman:'neko'}))).id,'second');}
+  finally{IDBObjectStore.prototype.put=put;console.warn=warn;}
+  assert.deepEqual((await getData()).phrases.map(row=>row.id).sort(),['first','second']);
+  assert.deepEqual((await getMatchLogs()).map(log=>log.input.phraseId),['first']);
+});
+
+test('a keyword transaction that aborts during the log write is saved again once, without a log',async()=>{
+  const put=IDBObjectStore.prototype.put,warn=console.warn;let aborted=0;console.warn=()=>{};
+  IDBObjectStore.prototype.put=function(value:any,key?:IDBValidKey){
+    if(this.name==='matchLogs'){aborted++;this.transaction.abort();}
+    return put.call(this,value,key as IDBValidKey);
+  };
+  try{assert.equal((await savePhrase(phrase('kept',{seenCount:3}))).id,'kept');}
+  finally{IDBObjectStore.prototype.put=put;console.warn=warn;}
+  assert.equal(aborted,1);
+  const data=await getData();
+  assert.deepEqual(data.phrases.map(row=>[row.id,row.seenCount]),[['kept',3]],'the aborted attempt left nothing behind');
+  assert.deepEqual(await getMatchLogs(),[]);
+});
+
+test('concurrent saves from two extension pages log in the order their keywords commit',async()=>{
+  const other=await import('../src/core/db.ts?concurrent-extension-page');
+  const committed:string[]=[],ids=['a','b','c','d','e','f','g','h'];
+  await Promise.all(ids.map((id,index)=>(index%2?other.savePhrase:savePhrase)(phrase(id,{text:`語${id}`,reading:'',roman:`go${id}`})).then(saved=>committed.push(saved.id))));
+  const logs=await getMatchLogs();
+  assert.deepEqual(logs.map(log=>log.input.phraseId),committed);
+  assert.deepEqual(logs.map(log=>log.seq),ids.map((_,index)=>index+1));
+  assert.deepEqual(logs.map(log=>log.existingCount),ids.map((_,index)=>index),'each decision saw exactly the keywords committed before it');
+});
+
+test('when the cap is reached, logs with the same time are removed in save order',async()=>{
+  await getData();
+  const database=await requested(indexedDB.open(name)),tx=database.transaction('matchLogs','readwrite'),done=completed(tx);
+  // Primary keys deliberately sort in the reverse of the save order.
+  for(let seq=1;seq<=MAX_MATCH_LOGS;seq++)tx.objectStore('matchLogs').put({id:`z${String(MAX_MATCH_LOGS-seq).padStart(5,'0')}`,at:now,seq,kind:'match',input:{phraseId:`old-${seq}`}} as unknown as MatchLog);
+  await done;database.close();
+  await savePhrase(phrase('latest'));
+  const logs=await getMatchLogs(now);
+  assert.equal(logs.length,MAX_MATCH_LOGS);
+  assert.deepEqual(logs.slice(0,2).map(log=>log.seq),[2,3],'only the first saved log is removed');
+  assert.deepEqual([logs.at(-1)!.input.phraseId,logs.at(-1)!.seq],['latest',MAX_MATCH_LOGS+1]);
+});
