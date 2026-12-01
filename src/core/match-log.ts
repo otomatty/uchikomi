@@ -42,6 +42,9 @@ export interface NearMiss {
 }
 export interface MatchLog {
   id: string; at: number; logicVersion: number; kind: 'match'; stage: 'save';
+  /** Commit order, assigned inside the log's IndexedDB write transaction so it
+   * is shared by every extension page and never wraps or ties. */
+  seq: number;
   input: { phraseId: string; text: string; reading: string; roman: string; source: Source; confidence: number; verified: boolean; tags?: string[] };
   /** The keys the duplicate rules actually compared. */
   normalized: { label: string; kana: string; roman: string };
@@ -126,17 +129,10 @@ export function explainPhraseMatch(existing: readonly Phrase[], incoming: Phrase
   };
 }
 
-let sequence = 0;
-/** The 'at' index orders equal times by primary key, so the ID keeps the save
- * order within one millisecond instead of sorting by a random UUID. */
-function matchLogId(at: number): string {
-  sequence = (sequence + 1) % 1_000_000;
-  return `${String(Math.max(0, Math.trunc(at))).padStart(15, '0')}-${String(sequence).padStart(6, '0')}-${crypto.randomUUID()}`;
-}
-
-export function buildMatchLog(existing: readonly Phrase[], incoming: Phrase, canonicalId: string, at = Date.now()): MatchLog {
+/** The database assigns `seq` when the log is written. */
+export function buildMatchLog(existing: readonly Phrase[], incoming: Phrase, canonicalId: string, at = Date.now()): Omit<MatchLog, 'seq'> {
   return {
-    id: matchLogId(at), at, logicVersion: MATCH_LOGIC_VERSION, kind: 'match', stage: 'save',
+    id: crypto.randomUUID(), at, logicVersion: MATCH_LOGIC_VERSION, kind: 'match', stage: 'save',
     input: {
       phraseId: incoming.id, text: incoming.text, reading: incoming.reading, roman: incoming.roman, source: incoming.source,
       confidence: incoming.confidence, verified: incoming.verified, ...(incoming.tags && { tags: [...incoming.tags] }),

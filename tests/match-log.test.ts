@@ -100,9 +100,9 @@ test('a failure to build a log never fails the recording itself',async()=>{
 test('logs older than the retention period and beyond the size cap are removed oldest first',async()=>{
   await getData();
   const database=await requested(indexedDB.open(name)),tx=database.transaction('matchLogs','readwrite'),done=completed(tx);
-  const old=(id:string,at:number)=>({id,at,kind:'match'} as unknown as MatchLog);
-  for(let index=0;index<3;index++)tx.objectStore('matchLogs').put(old(`expired-${index}`,now-MATCH_LOG_RETENTION_MS-60_000-index));
-  for(let index=0;index<MAX_MATCH_LOGS;index++)tx.objectStore('matchLogs').put(old(`recent-${String(index).padStart(5,'0')}`,now-MATCH_LOG_RETENTION_MS/2+index));
+  const old=(id:string,at:number,seq:number)=>({id,at,seq,kind:'match'} as unknown as MatchLog);
+  for(let index=0;index<3;index++)tx.objectStore('matchLogs').put(old(`expired-${index}`,now-MATCH_LOG_RETENTION_MS-60_000-index,index+1));
+  for(let index=0;index<MAX_MATCH_LOGS;index++)tx.objectStore('matchLogs').put(old(`recent-${String(index).padStart(5,'0')}`,now-MATCH_LOG_RETENTION_MS/2+index,index+4));
   await done;database.close();
   await savePhrase(phrase('latest'));
   const logs=await getMatchLogs();
@@ -177,4 +177,18 @@ test('a failed log write rolls back only the log and leaks no unhandled rejectio
   assert.deepEqual(leaked,[]);
   assert.deepEqual((await getData()).phrases.map(row=>row.id),['kept']);
   assert.deepEqual(await getMatchLogs(),[]);
+});
+
+test('a log written by another extension page in the same millisecond stays before a later save',async()=>{
+  await getData();
+  // Another page committed first. Its ID would sort after this page's own
+  // locally generated IDs, so only the transaction-assigned order is reliable.
+  const database=await requested(indexedDB.open(name)),tx=database.transaction('matchLogs','readwrite'),done=completed(tx);
+  tx.objectStore('matchLogs').put({id:'zzzz-other-page',at:now,seq:41,kind:'match',input:{phraseId:'other'}} as unknown as MatchLog);
+  await done;database.close();
+  const realNow=Date.now;Date.now=()=>now;
+  try{await savePhrase(phrase('later'));await savePhrase(phrase('last',{text:'猫',reading:'ねこ',roman:'neko'}));}
+  finally{Date.now=realNow;}
+  const logs=await getMatchLogs(now);
+  assert.deepEqual(logs.map(log=>[log.input.phraseId,log.seq]),[['other',41],['later',42],['last',43]]);
 });

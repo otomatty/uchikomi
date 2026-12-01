@@ -41,6 +41,7 @@ function db():Promise<IDBDatabase> {
         // and never part of the restorable backup.
         const matchLogs=result.objectStoreNames.contains('matchLogs')?tx.objectStore('matchLogs'):result.createObjectStore('matchLogs',{keyPath:'id'});
         if(!matchLogs.indexNames.contains('at'))matchLogs.createIndex('at','at');
+        if(!matchLogs.indexNames.contains('seq'))matchLogs.createIndex('seq','seq',{unique:true});
         if(event.oldVersion>0&&event.oldVersion<2){
           // The versionchange transaction commits all converted scores/settings
           // together. Phrase images and physical input records are untouched.
@@ -141,9 +142,13 @@ async function recordMatch(existing:readonly Phrase[],phrase:Phrase,canonicalId:
   try{await appendMatchLog(buildMatchLog(existing,phrase,canonicalId));}
   catch(error){console.warn('UCHIKOMI: 判定ログを保存できませんでした。',error);}
 }
-async function appendMatchLog(log:MatchLog):Promise<void> {
+async function appendMatchLog(entry:Omit<MatchLog,'seq'>):Promise<void> {
   const database=await db(),tx=database.transaction('matchLogs','readwrite'),done=complete(tx),store=tx.objectStore('matchLogs'),byTime=store.index('at');
   try{
+    // Read-write transactions on this store are serialized across every
+    // extension page, so the next number follows the actual commit order.
+    const last=await request(store.index('seq').openCursor(null,'prev'));
+    const log:MatchLog={...entry,seq:((last?.value as MatchLog|undefined)?.seq??0)+1};
     store.put(log);
     const expired=await request<IDBValidKey[]>(byTime.getAllKeys(IDBKeyRange.upperBound(log.at-MATCH_LOG_RETENTION_MS,true)));
     for(const key of expired)store.delete(key);
@@ -153,11 +158,13 @@ async function appendMatchLog(log:MatchLog):Promise<void> {
     await done;
   }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
 }
-/** Duplicate decisions within the retention period, oldest first. Rows that
+/** Duplicate decisions within the retention period, in save order. Rows that
  * expired while no keyword was saved are excluded even before they are pruned. */
 export async function getMatchLogs(now=Date.now()):Promise<MatchLog[]> {
   const database=await db(),tx=database.transaction('matchLogs','readonly'),done=complete(tx);
-  const logs=await request<MatchLog[]>(tx.objectStore('matchLogs').index('at').getAll(IDBKeyRange.lowerBound(now-MATCH_LOG_RETENTION_MS)));await done;return logs;
+  const logs=await request<MatchLog[]>(tx.objectStore('matchLogs').index('seq').getAll());await done;
+  const cutoff=now-MATCH_LOG_RETENTION_MS;
+  return logs.filter(log=>log.at>=cutoff);
 }
 export async function exportMatchLogs():Promise<MatchLogExport> {
   return {format:'uchikomi-match-logs',version:1,exportedAt:Date.now(),logicVersion:MATCH_LOGIC_VERSION,logs:await getMatchLogs()};
