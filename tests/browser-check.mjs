@@ -156,23 +156,12 @@ try {
   cdp = await browser.newBrowserCDPSession();
   let extensionId;
   await run('Explicit unpacked-extension installation and enabled status', async () => {
-    const previous = path.join(temp, 'older-release');
-    await mkdir(previous);
-    await writeFile(path.join(previous, 'manifest.json'), JSON.stringify({
-      name: manifest.name, manifest_version: 3, key: manifest.key, version: '0.0.1', permissions: ['storage'],
-    }));
-    await writeFile(path.join(previous, 'probe.html'), '<title>Upgrade fixture</title>');
-    const older = await cdp.send('Extensions.loadUnpacked', { path: previous });
-    assert.equal(older.id, 'maalmhkjpipklfhmkbkfjfnblmcchonc');
-    const oldPage = await newQaPage();
-    await oldPage.goto(`chrome-extension://${older.id}/probe.html`);
-    await oldPage.evaluate(() => chrome.storage.local.set({ updateProbe: 'saved before upgrade' }));
-    await oldPage.close();
+    // The Chrome Web Store assigns the published ID, so the build carries no "key".
+    assert.equal(manifest.key, undefined, 'The Chrome Web Store rejects a new item whose manifest has a key');
     // A direct install returns the ID or the actual manifest/install error. We do
     // not infer installation success from the arrival of a serviceworker event.
     const installed = await cdp.send('Extensions.loadUnpacked', { path: extension });
     extensionId = installed.id;
-    assert.equal(extensionId, older.id, 'A different version and directory must keep the same ID');
     const inventory = await cdp.send('Extensions.getExtensions');
     report.extensions = inventory.extensions;
     assert.equal(inventory.extensions.filter(item => item.name === manifest.name).length, 1);
@@ -183,7 +172,6 @@ try {
   });
   app = await newQaPage();
   await app.goto(`chrome-extension://${extensionId}/index.html`);
-  assert.equal(await app.evaluate(async () => (await chrome.storage.local.get('updateProbe')).updateProbe), 'saved before upgrade');
   await run('Extension service worker responds through its real runtime message handler', async () => {
     const reply = await app.evaluate(() => Promise.race([
       chrome.runtime.sendMessage({ type: 'UCHI_STATUS' }),

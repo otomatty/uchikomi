@@ -8,37 +8,28 @@
 
 ## インストール
 
-### WindowsでZIP版を自動更新する（v1.6.0以降）
+### Chrome ウェブストアからインストールする（自動更新）
 
-1. **v1.5.0以前を使用中の場合**は、先に下の「旧版からの移行」を行います。
-2. 最新リリースの **Assets** から `uchikomi-extension-v<バージョン>.zip` をダウンロードします。WindowsでZIPの「プロパティ」に「許可する」が表示されていればチェックしてから展開します。[最新のリリース](https://github.com/otomatty/uchikomi/releases/latest)
-3. 展開した `manifest.json` のあるフォルダーでPowerShellを開き、次を1回実行します。更新ツールが公式リリースを取得し、現在のWindowsユーザーのタスクスケジューラに「UCHIKOMI ZIP Update」を登録します。
+Chrome ウェブストアで **限定公開** します。ストア版は、新しい版を Chrome が自動で取り込みます。デベロッパーモードや更新ツールは必要ありません。
+
+> ストアの URL は、公開後にここへ追記します。公開の手順は [otomatty/uchikomi#6](https://github.com/otomatty/uchikomi/issues/6) にあります。
+
+### ZIP版からストア版への移行（初回のみ）
+
+ストア版は、ストアが割り当てる新しい拡張機能IDを使います。ZIP版の練習記録は、自動では引き継がれません。次の手順で移します。詳しい手順は [otomatty/uchikomi#7](https://github.com/otomatty/uchikomi/issues/7) にあります。
+
+1. ZIP版で記録を一時停止し、「設定 → 書き出す」でJSONを保存します。
+2. Windowsの自動更新を設定していた場合は、PowerShellで次を実行して止めます。
 
    ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File ".\Update-Uchikomi.ps1" -Mode Install
+   powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$env:LOCALAPPDATA\UCHIKOMI\Update-Uchikomi.ps1" -Mode Disable
    ```
 
-4. Chromeで `chrome://extensions` を開き、デベロッパーモードをオンにします。「パッケージ化されていない拡張機能を読み込む」で、フォルダー選択欄に **`%LOCALAPPDATA%\UCHIKOMI\Extension`** を入力して開きます。
-
-初回設定後はログオン時と15分間隔でタスクが起動します。配布元はこのリポジトリのGitHub Releasesです。Chromeが終了している間に、ZIPのSHA-256がGitHubの公開値と一致し、同梱されたマニフェストがUCHIKOMIの固定IDと対象バージョンに対応することを確かめてから、同じフォルダーを更新します。次回Chromeを開くと新版が読み込まれます。Chromeがバックグラウンドに残る環境では、Chromeのメニューから「終了」してください。次の版を手動でダウンロードする必要はありません。
-
-自動更新を停止するには、PowerShellで次を実行します。拡張機能と練習記録は引き続き使えます。
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "$env:LOCALAPPDATA\UCHIKOMI\Update-Uchikomi.ps1" -Mode Disable
-```
-
-### 旧版からの移行（初回のみ）
-
-v1.5.0以前のZIP版は、読み込んだフォルダーによって拡張機能IDが異なります。v1.6.0以降のZIP版は、同じChromeプロファイルで共通のID `maalmhkjpipklfhmkbkfjfnblmcchonc` を使用します。旧IDに保存された練習記録は、初回に次の手順で移します。
-
-1. 旧版で記録を一時停止し、復習を終えて「設定 → 書き出す」でJSONを保存します。すでに旧版が複数ある場合は、記録がある版ごとに保存します。
-2. `chrome://extensions` で旧版をオフにし、新版を上の手順で読み込みます。
-3. 新版の設定からJSONを読み込み、キーワードや練習履歴を確認してから、無効にした旧版を削除します。
+3. ストア版をインストールし、設定からJSONを読み込みます。キーワードや練習履歴を確認してから、ZIP版と `%LOCALAPPDATA%\UCHIKOMI` を削除します。
 
 ### ZIP版を手動で使う
 
-ZIPを固定のフォルダーに展開し、Chromeの「パッケージ化されていない拡張機能を読み込む」でそのフォルダーを選びます。更新時は練習記録をバックアップしてから同じフォルダーの内容を差し替え、`chrome://extensions` で再読み込みしてください。
+[最新のリリース](https://github.com/otomatty/uchikomi/releases/latest)の **Assets** から `uchikomi-extension-v<バージョン>.zip` を固定のフォルダーに展開し、`chrome://extensions` でデベロッパーモードをオンにして、「パッケージ化されていない拡張機能を読み込む」でそのフォルダーを選びます。自動更新はされません。更新時は練習記録をバックアップしてから同じフォルダーの内容を差し替え、`chrome://extensions` で再読み込みしてください。ZIP版とストア版は拡張機能IDが異なり、記録は共有されません。
 
 ### ソースからビルドする
 
@@ -53,7 +44,9 @@ npm run build
 
 ### 新しいバージョンを公開する
 
-`npm version 1.6.1 --no-git-tag-version` のように次の番号を指定し、`public/manifest.json` の `version` も同じ番号に更新します。変更を `main` にマージし、GitHub Actions の `verify`、`browser`、`windows-updater` が成功すると、検証したコミットに `v<バージョン>` タグが付き、拡張機能のZIPがGitHub Releasesに公開されます。公開済みのバージョンはスキップします。PRのビルドは、従来どおりActionsの成果物 `uchikomi-extension` から試せます。
+`npm version 1.6.1 --no-git-tag-version` のように次の番号を指定し、`public/manifest.json` の `version` も同じ番号に更新します。変更を `main` にマージし、GitHub Actions の `verify` と `browser` が成功すると、検証したコミットに `v<バージョン>` タグが付き、拡張機能のZIPがGitHub Releasesに公開されます。公開済みのバージョンはスキップします。
+
+そのZIPを Chrome ウェブストアのダッシュボードで「新しいパッケージをアップロード」から上げ、審査に提出します。公開されると、インストール済みのChromeが自動で更新します。ストアが拡張機能IDを割り当てるため、`manifest.json` に `key` は入れません。PRのビルドは、従来どおりActionsの成果物 `uchikomi-extension` から試せます。
 
 ## 最初の1回
 
