@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import test, { after, afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { clearData, exportData, exportMatchLogs, getData, getMatchLogs, savePhrase } from '../src/core/db';
+import { clearData, exportData, exportMatchLogs, getData, getMatchLogs, savePhrase, subscribe } from '../src/core/db';
 import { editDistance, explainPhraseMatch, MATCH_LOGIC_VERSION, MATCH_LOG_RETENTION_MS, MAX_MATCH_LOGS, type MatchLog } from '../src/core/match-log';
 import type { Phrase } from '../src/core/types';
 
@@ -239,4 +239,29 @@ test('when the cap is reached, logs with the same time are removed in save order
   assert.equal(logs.length,MAX_MATCH_LOGS);
   assert.deepEqual(logs.slice(0,2).map(log=>log.seq),[2,3],'only the first saved log is removed');
   assert.deepEqual([logs.at(-1)!.input.phraseId,logs.at(-1)!.seq],['latest',MAX_MATCH_LOGS+1]);
+});
+
+test('a failed log write at the cap keeps every existing log',async()=>{
+  await getData();
+  const database=await requested(indexedDB.open(name)),tx=database.transaction('matchLogs','readwrite'),done=completed(tx);
+  for(let seq=1;seq<=MAX_MATCH_LOGS;seq++)tx.objectStore('matchLogs').put({id:`old-${String(seq).padStart(5,'0')}`,at:now,seq,kind:'match',input:{phraseId:`old-${seq}`}} as unknown as MatchLog);
+  await done;database.close();
+  const put=IDBObjectStore.prototype.put,warn=console.warn;console.warn=()=>{};
+  // Collide with the newest row, which the cap would never remove.
+  IDBObjectStore.prototype.put=function(value:any,key?:IDBValidKey){return put.call(this,this.name==='matchLogs'?{...value,seq:MAX_MATCH_LOGS}:value,key as IDBValidKey);};
+  try{assert.equal((await savePhrase(phrase('kept'))).id,'kept');}
+  finally{IDBObjectStore.prototype.put=put;console.warn=warn;}
+  const logs=await getMatchLogs(now);
+  assert.equal(logs.length,MAX_MATCH_LOGS);
+  assert.deepEqual([logs[0].seq,logs.at(-1)!.seq],[1,MAX_MATCH_LOGS],'the oldest log is not removed when the new one was not stored');
+});
+
+test('an error after the keyword commits is reported without saving it again',async()=>{
+  let notified=0;
+  const unsubscribe=subscribe(()=>{notified++;throw new Error('listener failed');}),warn=console.warn;console.warn=()=>{};
+  try{await assert.rejects(savePhrase(phrase('once',{seenCount:2})),/listener failed/);}
+  finally{unsubscribe();console.warn=warn;}
+  assert.equal(notified,1,'the committed save is not repeated');
+  assert.deepEqual((await getData()).phrases.map(row=>[row.id,row.seenCount]),[['once',2]]);
+  assert.deepEqual((await getMatchLogs()).map(log=>log.input.phraseId),['once'],'no second save, so no second log');
 });

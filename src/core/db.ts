@@ -122,17 +122,18 @@ async function consolidatePhrases(tx:IDBTransaction,rows:Phrase[],previous:Map<s
   return {phrases,bySource};
 }
 export async function savePhrase(value:Phrase):Promise<Phrase> {
-  const phrase=validatePhrase(value),log={enabled:true,attempted:false};
+  const phrase=validatePhrase(value),log={enabled:true,attempted:false,committed:false};
   try{return await savePhraseOnce(phrase,log);}
   catch(error){
-    // Only a transaction that failed after its log write began is retried, so
-    // the diagnostic log can never be the reason a keyword is not saved.
-    if(!log.attempted)throw error;
+    // Only an uncommitted transaction that failed after its log write began is
+    // retried, so the diagnostic log can never be the reason a keyword is not
+    // saved, and a committed keyword is never saved (and counted) twice.
+    if(!log.attempted||log.committed)throw error;
     console.warn('UCHIKOMI: 判定ログを保存できなかったため、ログなしで保存し直します。',error);
-    return savePhraseOnce(phrase,{enabled:false,attempted:false});
+    return savePhraseOnce(phrase,{enabled:false,attempted:false,committed:false});
   }
 }
-async function savePhraseOnce(phrase:Phrase,log:{enabled:boolean;attempted:boolean}):Promise<Phrase> {
+async function savePhraseOnce(phrase:Phrase,log:{enabled:boolean;attempted:boolean;committed:boolean}):Promise<Phrase> {
   const stores=log.enabled?['phrases','attempts','phraseAliases','matchLogs']:['phrases','attempts','phraseAliases'];
   const database=await db(),tx=database.transaction(stores,'readwrite'),done=complete(tx),store=tx.objectStore('phrases');
   try{
@@ -145,8 +146,9 @@ async function savePhraseOnce(phrase:Phrase,log:{enabled:boolean;attempted:boole
     const result=await consolidatePhrases(tx,rows,previous,new Set([next.id]));
     const saved=result.bySource.get(phrase.id)!;
     if(log.enabled)await writeMatchLog(tx,all,phrase,saved.id,log);
-    await done;notify();return saved;
-  }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
+    await done;log.committed=true;
+    notify();return saved;
+  }catch(error){if(log.committed)throw error;try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
 }
 /** A request whose failure is reported to the caller without aborting the
  * shared keyword transaction (the default action of an IndexedDB error). */
@@ -156,7 +158,8 @@ function quietRequest<T>(req:IDBRequest<T>):Promise<T>{
 /**
  * Record the decision in the keyword's own transaction, so `seq` follows the
  * order in which keywords are committed by every extension page. All reads
- * happen before any write; a failed read or write never aborts the keyword.
+ * happen before any write, and old rows are removed only after the new row is
+ * stored; a failed read or write never aborts the keyword.
  */
 async function writeMatchLog(tx:IDBTransaction,existing:readonly Phrase[],phrase:Phrase,canonicalId:string,log:{attempted:boolean}):Promise<void> {
   try{
@@ -172,8 +175,8 @@ async function writeMatchLog(tx:IDBTransaction,existing:readonly Phrase[],phrase
     }
     log.attempted=true;
     const warn=(error:unknown)=>console.warn('UCHIKOMI: 判定ログを保存できませんでした。',error);
+    await quietRequest(store.put({...entry,seq:((last?.value as MatchLog|undefined)?.seq??0)+1} satisfies MatchLog));
     for(const key of remove)quietRequest(store.delete(key)).catch(warn);
-    quietRequest(store.put({...entry,seq:((last?.value as MatchLog|undefined)?.seq??0)+1} satisfies MatchLog)).catch(warn);
   }catch(error){console.warn('UCHIKOMI: 判定ログを保存できませんでした。',error);}
 }
 /** Duplicate decisions within the retention period, in save order. Rows that
