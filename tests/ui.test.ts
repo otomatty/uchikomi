@@ -259,8 +259,12 @@ test('phrase form rejects conflicting reading, and duplicate save-to-practice us
   assert.equal(query('.typing-phrase').classList.contains('concealed'),false);
   assert.equal(query('.practice-queue').classList.contains('concealed'),false);
   assert.equal(query('[data-testid="live-kps"]').textContent,'0key/s');
-  await type('pearukku');await settled(()=>document.querySelector('.practice-count > span')?.textContent==='02');
-  // Real-time keys per second: every key of the word falls inside the last second.
+  // Real-time keys per second: hold the meter's monotonic clock so all 8 keys fall in one second
+  // regardless of how slowly the test runner dispatches them.
+  const realNow=performance.now.bind(performance),frozen=realNow();
+  performance.now=()=>frozen;
+  try{await type('pearukku');await settled(()=>document.querySelector('.practice-count > span')?.textContent==='02');}
+  finally{performance.now=realNow;}
   assert.equal(query('[data-testid="live-peak"]').textContent,'最高 8');
   const data=await db.getData();assert.equal(data.attempts.length,1);assert.equal(data.attempts[0].phraseId,canonical.id);
   assert.ok(data.sessions.some(s=>s.id===data.attempts[0].sessionId));

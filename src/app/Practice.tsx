@@ -52,8 +52,9 @@ export default function Practice({queue,pattern,onExit,onAgain,onUnsavedChange}:
     mounted.current=true;
     const t=setInterval(()=>{if(stateRef.current==='running')setSeconds(Math.floor(activity.current.snapshot().reduce((sum,row)=>sum+row.activeMs,0)/1000));},250);
     const saving=setInterval(()=>{if(stateRef.current==='running')void checkpoint();},5000);
-    // Keys in the last second; it decays to 0 by itself while idle or paused.
-    const speed=setInterval(()=>{const kps=liveSpeed.current.rate(Date.now()),peak=liveSpeed.current.peak;setLive(prev=>prev.kps===kps&&prev.peak===peak?prev:{kps,peak});},100);
+    // Keys in the last second; it decays to 0 by itself while idle or paused. A monotonic
+    // clock keeps a system clock change from discarding keys inside the window.
+    const speed=setInterval(()=>{const kps=liveSpeed.current.rate(performance.now()),peak=liveSpeed.current.peak;setLive(prev=>prev.kps===kps&&prev.peak===peak?prev:{kps,peak});},100);
     const onPageHide=()=>{activity.current.break();if(stateRef.current==='running'||stateRef.current==='paused'||stateRef.current==='between')void checkpoint(true);};
     window.addEventListener('pagehide',onPageHide);
     return()=>{mounted.current=false;clearInterval(t);clearInterval(saving);clearInterval(speed);window.removeEventListener('pagehide',onPageHide);if(timer.current)clearTimeout(timer.current);};
@@ -80,7 +81,7 @@ export default function Practice({queue,pattern,onExit,onAgain,onUnsavedChange}:
       if(e.isComposing||e.key==='Process'||e.key==='Unidentified'){setIme(true);return;}
       if(e.key.length!==1)return;e.preventDefault();setIme(false);
       const physicalAt=Date.now(),at=physicalAt-paused.current;
-      activity.current.recordKey(physicalAt);liveSpeed.current.record(physicalAt);setLive({kps:liveSpeed.current.rate(physicalAt),peak:liveSpeed.current.peak});activity.current.recordPhrase(`${session.current.id}:${index}`,physicalAt);activityRevision.current++;
+      activity.current.recordKey(physicalAt);const speedAt=performance.now();liveSpeed.current.record(speedAt);setLive({kps:liveSpeed.current.rate(speedAt),peak:liveSpeed.current.peak});activity.current.recordPhrase(`${session.current.id}:${index}`,physicalAt);activityRevision.current++;
       strokes.current.push({key:e.key.toLowerCase(),code:e.code,at});
       const answer=matcher.current.feed(e.key.toLowerCase());
       if(!answer.accepted){setFlash(true);setTimeout(()=>{if(mounted.current)setFlash(false);},160);return;}

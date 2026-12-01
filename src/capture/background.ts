@@ -173,7 +173,9 @@ async function startCapture() {
     try { enabled = await chrome.tabs.sendMessage(tab.id, { type: 'UCHI_CAPTURE_ENABLE', sessionId, replayShortcut: settings.replayShortcut, liveSpeed: settings.liveSpeed }); }
     catch {
       await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] });
-      enabled = await chrome.tabs.sendMessage(tab.id, { type: 'UCHI_CAPTURE_ENABLE', sessionId, replayShortcut: settings.replayShortcut, liveSpeed: settings.liveSpeed });
+      // A preference change during injection had no listener yet; send the current values.
+      const latest = await getSettings();
+      enabled = await chrome.tabs.sendMessage(tab.id, { type: 'UCHI_CAPTURE_ENABLE', sessionId, replayShortcut: latest.replayShortcut, liveSpeed: latest.liveSpeed });
     }
     if (!enabled) throw new Error('寿司打を再読み込みして、もう一度記録してください。');
     if (typeof enabled.documentToken === 'string') status = { ...status, documentToken: enabled.documentToken };

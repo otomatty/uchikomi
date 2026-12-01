@@ -88,4 +88,10 @@ test('the live speed meter preference defaults on for older records and rejects 
   assert.equal((await getSettings()).liveSpeed, true);
   await assert.rejects(importData({ ...backup, settings: { ...backup.settings, liveSpeed: 'yes' } as any }));
   assert.equal((await getSettings()).liveSpeed, true);
+  // A malformed stored value is rejected on read as well, like the replay key.
+  await writeRawSettings({ ...DEFAULT_SETTINGS, liveSpeed: 'yes' });
+  await assert.rejects(getSettings(), /打鍵速度の表示設定/);
+  await assert.rejects(getData(), /打鍵速度の表示設定/);
+  await writeRawSettings({ ...DEFAULT_SETTINGS, liveSpeed: false });
+  assert.equal((await getSettings()).liveSpeed, false);
 });
