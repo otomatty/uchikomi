@@ -5,8 +5,9 @@ import { isErrorTerminatedAttempt } from './analytics';
 import { reconcileAttempt, groupDuplicatePhrases, mergePhraseGroup, phraseSeenSources, phraseSnapshot } from './phrase-dedupe';
 import { MAX_ACTIVITY_DAYS, MAX_ACTIVITY_KEYS, MAX_ACTIVITY_MS, MAX_ACTIVITY_PHRASES, mergeDailyActivity, validTrainingDate } from './activity';
 import { isReplayShortcut, type ReplayShortcut } from './shortcuts';
-const DB_NAME='uchikomi-v1', VERSION=3;
-const STORE_NAMES=['phrases','attempts','sessions','settings','phraseAliases'] as const;
+import { buildMatchLog, MATCH_LOGIC_VERSION, MATCH_LOG_RETENTION_MS, MAX_MATCH_LOGS, type MatchLog, type MatchLogExport } from './match-log';
+const DB_NAME='uchikomi-v1', VERSION=4;
+const STORE_NAMES=['phrases','attempts','sessions','settings','phraseAliases','matchLogs'] as const;
 let database:Promise<IDBDatabase>|undefined;
 const listeners=new Set<()=>void>();
 let channel:BroadcastChannel|undefined;
@@ -36,6 +37,10 @@ function db():Promise<IDBDatabase> {
         if(!result.objectStoreNames.contains('settings'))result.createObjectStore('settings');
         const aliases=result.objectStoreNames.contains('phraseAliases')?tx.objectStore('phraseAliases'):result.createObjectStore('phraseAliases',{keyPath:'id'});
         if(!aliases.indexNames.contains('phraseId'))aliases.createIndex('phraseId','phraseId');
+        // Diagnostic record of duplicate decisions. It is local-only, bounded,
+        // and never part of the restorable backup.
+        const matchLogs=result.objectStoreNames.contains('matchLogs')?tx.objectStore('matchLogs'):result.createObjectStore('matchLogs',{keyPath:'id'});
+        if(!matchLogs.indexNames.contains('at'))matchLogs.createIndex('at','at');
         if(event.oldVersion>0&&event.oldVersion<2){
           // The versionchange transaction commits all converted scores/settings
           // together. Phrase images and physical input records are untouched.
@@ -125,8 +130,34 @@ export async function savePhrase(value:Phrase):Promise<Phrase> {
     const next=existing?mergePhraseGroup([existing,phraseSnapshot(existing,phrase)],existing.id,existing.verified?existing:undefined,phrase.source!=='capture'):phrase;
     const rows=existing?all.map(row=>row.id===existing.id?next:row):[...all,next];
     const result=await consolidatePhrases(tx,rows,previous,new Set([next.id]));
-    await done;notify();return result.bySource.get(phrase.id)!;
+    await done;notify();
+    const saved=result.bySource.get(phrase.id)!;
+    await recordMatch(all,phrase,saved.id);
+    return saved;
   }catch(error){try{tx.abort();}catch{}await done.catch(()=>{});throw error;}
+}
+/** Best effort: a diagnostic log must never fail or roll back a recording. */
+async function recordMatch(existing:readonly Phrase[],phrase:Phrase,canonicalId:string):Promise<void> {
+  try{await appendMatchLog(buildMatchLog(existing,phrase,canonicalId));}
+  catch(error){console.warn('UCHIKOMI: 判定ログを保存できませんでした。',error);}
+}
+async function appendMatchLog(log:MatchLog):Promise<void> {
+  const database=await db(),tx=database.transaction('matchLogs','readwrite'),done=complete(tx),store=tx.objectStore('matchLogs'),byTime=store.index('at');
+  store.put(log);
+  const expired=await request<IDBValidKey[]>(byTime.getAllKeys(IDBKeyRange.upperBound(log.at-MATCH_LOG_RETENTION_MS,true)));
+  for(const key of expired)store.delete(key);
+  // Requests run in order, so this count already excludes the expired rows.
+  const overflow=await request(store.count())-MAX_MATCH_LOGS;
+  if(overflow>0)for(const key of await request<IDBValidKey[]>(byTime.getAllKeys(null,overflow)))store.delete(key);
+  await done;
+}
+/** Duplicate decisions recorded on this device, oldest first. */
+export async function getMatchLogs():Promise<MatchLog[]> {
+  const database=await db(),tx=database.transaction('matchLogs','readonly'),done=complete(tx);
+  const logs=await request<MatchLog[]>(tx.objectStore('matchLogs').index('at').getAll());await done;return logs;
+}
+export async function exportMatchLogs():Promise<MatchLogExport> {
+  return {format:'uchikomi-match-logs',version:1,exportedAt:Date.now(),logicVersion:MATCH_LOGIC_VERSION,logs:await getMatchLogs()};
 }
 function spellingChanged(before:Phrase,after:Phrase):boolean {
   return before.text!==after.text||normalizeRoman(before.roman)!==normalizeRoman(after.roman)||before.reading.normalize('NFKC')!==after.reading.normalize('NFKC');

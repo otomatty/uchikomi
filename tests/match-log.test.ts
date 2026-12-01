@@ -1,0 +1,129 @@
+import 'fake-indexeddb/auto';
+import test, { after, afterEach, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { clearData, exportData, exportMatchLogs, getData, getMatchLogs, savePhrase } from '../src/core/db';
+import { editDistance, explainPhraseMatch, MATCH_LOGIC_VERSION, MATCH_LOG_RETENTION_MS, MAX_MATCH_LOGS, type MatchLog } from '../src/core/match-log';
+import type { Phrase } from '../src/core/types';
+
+const channel=globalThis.BroadcastChannel;(globalThis as any).BroadcastChannel=undefined;
+after(()=>{globalThis.BroadcastChannel=channel;});
+const name='uchikomi-v1',now=Date.now();
+const requested=<T>(request:IDBRequest<T>)=>new Promise<T>((resolve,reject)=>{request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});
+const completed=(tx:IDBTransaction)=>new Promise<void>((resolve,reject)=>{tx.oncomplete=()=>resolve();tx.onabort=tx.onerror=()=>reject(tx.error);});
+const remove=()=>requested(indexedDB.deleteDatabase(name));
+beforeEach(remove);afterEach(remove);
+const phrase=(id:string,patch:Partial<Phrase>={}):Phrase=>({id,text:'写真',reading:'しゃしん',roman:'syasinn',source:'capture',confidence:85,verified:false,capturedAt:now,lastSeenAt:now,seenCount:1,...patch});
+
+test('edit distance is bounded and counts characters, not UTF-16 units',()=>{
+  assert.equal(editDistance('写真','写真'),0);
+  assert.equal(editDistance('写真','写直'),1);
+  assert.equal(editDistance('𠮟る','叱る'),1);
+  assert.equal(editDistance('あ','あいうえおか'),4,'more than the bound is reported as bound + 1');
+});
+
+test('explains merges by spelling and reading, and by a roman bridge',()=>{
+  const saved=phrase('saved');
+  const merged=explainPhraseMatch([saved],phrase('incoming',{text:'写 真',reading:'シャシン',roman:'shasinn'}),'saved');
+  assert.equal(merged.outcome,'merged');assert.equal(merged.rule,'text+reading');assert.equal(merged.targetPhraseId,'saved');
+  assert.deepEqual(merged.normalized,{label:'写真',kana:'しゃしん',roman:'shasinn'});
+  assert.deepEqual(merged.nearMisses,[]);
+  const bridged=explainPhraseMatch([saved],phrase('incoming',{reading:''}),'saved');
+  assert.equal(bridged.outcome,'merged');assert.equal(bridged.rule,'roman-bridge');
+  const again=explainPhraseMatch([{...saved,seenSources:[{id:'saved',count:1},{id:'older',count:2}]}],phrase('older'),'saved');
+  assert.equal(again.outcome,'same-id');assert.equal(again.rule,'same-id');assert.equal(again.targetPhraseId,'saved');
+});
+
+test('explains why a phrase stayed separate and lists the closest saved keywords',()=>{
+  const bridge=phrase('bridge',{text:'橋',reading:'はし',roman:'hasi'}),
+    chopsticks=phrase('chopsticks',{text:'箸',reading:'はし',roman:'hasi',lastSeenAt:now+5}),
+    upper=phrase('upper',{text:'上手',reading:'うわて',roman:'uwate'}),
+    misread=phrase('misread',{text:'写直',reading:'しゃちょく',roman:'syatyoku'});
+  const homophone=explainPhraseMatch([bridge,chopsticks],phrase('edge',{text:'端',reading:'はし',roman:'hasi'}),'edge');
+  assert.equal(homophone.outcome,'new');assert.equal(homophone.rule,'no-same-text');
+  assert.deepEqual(homophone.nearMisses.map(miss=>[miss.phraseId,miss.relation,miss.textDistance]),[
+    ['chopsticks','same-reading-diff-text',1],['bridge','same-reading-diff-text',1],
+  ],'the most recently seen of equally close keywords comes first');
+  const reading=explainPhraseMatch([upper],phrase('skilled',{text:'上手',reading:'じょうず',roman:'zyouzu'}),'skilled');
+  assert.equal(reading.rule,'reading-differs');
+  assert.deepEqual(reading.nearMisses.map(miss=>miss.relation),['same-text-diff-reading']);
+  const ocr=explainPhraseMatch([misread],phrase('photo'),'photo');
+  assert.equal(ocr.rule,'no-same-text');
+  assert.deepEqual(ocr.nearMisses.map(miss=>[miss.relation,miss.textDistance]),[['text-edit-1',1]]);
+  const unrelated=explainPhraseMatch([phrase('cat',{text:'猫',reading:'ねこ',roman:'neko'})],phrase('photo'),'photo');
+  assert.deepEqual(unrelated.nearMisses,[],'single-character spellings are not reported as one-character edits');
+});
+
+test('explains ambiguous roman bridges and phrases without any reading key',()=>{
+  const a=phrase('a',{text:'今日',reading:'きょう',roman:'kyou'}),b=phrase('b',{text:'今日',reading:'こんにち',roman:'konniti'});
+  const ambiguous=explainPhraseMatch([a,b],phrase('c',{text:'今日',reading:'',roman:'kyou'}),'c');
+  assert.equal(ambiguous.outcome,'new');assert.equal(ambiguous.rule,'ambiguous-bridge');
+  assert.deepEqual(new Set(ambiguous.nearMisses.map(miss=>miss.relation)),new Set(['same-text-unknown-reading']));
+  const differs=explainPhraseMatch([a,b],phrase('d',{text:'今日',reading:'',roman:'kesa'}),'d');
+  assert.equal(differs.rule,'roman-differs');
+  const empty=explainPhraseMatch([a],phrase('e',{text:'今日',reading:'',roman:''}),'e');
+  assert.equal(empty.rule,'no-reading-key');
+  const many=explainPhraseMatch(Array.from({length:8},(_,index)=>phrase(`same-${index}`,{text:'今日',reading:`よみ${index}`})),phrase('f',{text:'今日',reading:'きょう'}),'f');
+  assert.equal(many.nearMisses.length,5,'near misses are capped');
+});
+
+test('savePhrase records the actual decision for every save without changing what is saved',async()=>{
+  const first=await savePhrase(phrase('first'));
+  const second=await savePhrase(phrase('second',{text:'写 真',reading:'シャシン'}));
+  const third=await savePhrase(phrase('third',{text:'写直',reading:'しゃちょく',roman:'syatyoku',source:'manual',tags:['手入力']}));
+  assert.equal(second.id,first.id);assert.equal(third.id,'third');
+  const logs=await getMatchLogs();
+  assert.deepEqual(logs.map(log=>[log.input.phraseId,log.outcome,log.rule,log.targetPhraseId,log.existingCount]),[
+    ['first','new','no-same-text','first',0],
+    ['second','merged','text+reading','first',1],
+    ['third','new','no-same-text','third',1],
+  ]);
+  assert.deepEqual(logs[2].input,{phraseId:'third',text:'写直',reading:'しゃちょく',roman:'syatyoku',source:'manual',confidence:85,verified:false,tags:['手入力']});
+  assert.deepEqual(logs[2].nearMisses.map(miss=>[miss.phraseId,miss.relation]),[['first','text-edit-1']]);
+  assert.ok(logs.every(log=>log.kind==='match'&&log.stage==='save'&&log.logicVersion===MATCH_LOGIC_VERSION));
+  const exported=await exportMatchLogs();
+  assert.equal(exported.format,'uchikomi-match-logs');assert.equal(exported.version,1);assert.deepEqual(exported.logs,logs);
+  const backup=await exportData();
+  assert.equal('matchLogs' in backup,false,'diagnostic logs are not part of the restorable backup');
+  await clearData();
+  assert.deepEqual(await getMatchLogs(),[]);
+});
+
+test('a failure to build a log never fails the recording itself',async()=>{
+  const original=crypto.randomUUID,warn=console.warn;
+  (crypto as any).randomUUID=()=>{throw new Error('log failure');};console.warn=()=>{};
+  try{assert.equal((await savePhrase(phrase('kept'))).id,'kept');}
+  finally{(crypto as any).randomUUID=original;console.warn=warn;}
+  assert.deepEqual((await getData()).phrases.map(row=>row.id),['kept']);
+  assert.deepEqual(await getMatchLogs(),[]);
+});
+
+test('logs older than the retention period and beyond the size cap are removed oldest first',async()=>{
+  await getData();
+  const database=await requested(indexedDB.open(name)),tx=database.transaction('matchLogs','readwrite'),done=completed(tx);
+  const old=(id:string,at:number)=>({id,at,kind:'match'} as unknown as MatchLog);
+  for(let index=0;index<3;index++)tx.objectStore('matchLogs').put(old(`expired-${index}`,now-MATCH_LOG_RETENTION_MS-60_000-index));
+  for(let index=0;index<MAX_MATCH_LOGS;index++)tx.objectStore('matchLogs').put(old(`recent-${String(index).padStart(5,'0')}`,now-MATCH_LOG_RETENTION_MS/2+index));
+  await done;database.close();
+  await savePhrase(phrase('latest'));
+  const logs=await getMatchLogs();
+  assert.equal(logs.length,MAX_MATCH_LOGS);
+  assert.equal(logs.some(log=>log.id.startsWith('expired-')),false);
+  assert.equal(logs[0].id,'recent-00001','the single oldest recent log makes room for the new one');
+  assert.equal(logs.at(-1)!.input.phraseId,'latest');
+});
+
+test('upgrading a v3 profile adds the log store and keeps every record',async()=>{
+  const opening=indexedDB.open(name,3);
+  opening.onupgradeneeded=()=>{
+    const db=opening.result;db.createObjectStore('phrases',{keyPath:'id'});
+    const attempts=db.createObjectStore('attempts',{keyPath:'id'});attempts.createIndex('phraseId','phraseId');attempts.createIndex('sessionId','sessionId');
+    db.createObjectStore('sessions',{keyPath:'id'});db.createObjectStore('settings');
+    db.createObjectStore('phraseAliases',{keyPath:'id'}).createIndex('phraseId','phraseId');
+  };
+  const db=await requested(opening),tx=db.transaction('phrases','readwrite'),done=completed(tx);
+  tx.objectStore('phrases').put(phrase('existing'));await done;db.close();
+  assert.deepEqual((await getData()).phrases.map(row=>row.id),['existing']);
+  assert.deepEqual(await getMatchLogs(),[]);
+  const inspect=await requested(indexedDB.open(name));
+  try{assert.equal(inspect.version,4);assert.ok(inspect.objectStoreNames.contains('matchLogs'));}finally{inspect.close();}
+});

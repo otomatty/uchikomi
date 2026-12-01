@@ -13,7 +13,8 @@ core/db.ts exports:
 - updateSettings(patch:Partial<Settings>):Promise<Settings>
 - importData(value:unknown):Promise<void> converts legacy monetary fields and validates before mutation; merges IDs atomically
 - exportData():Promise<AppData & {version:1;exportedAt:number}> validates format/count limits and standalone references before returning a complete, restorable snapshot; does not omit images or records
-- clearData():Promise<void>
+- clearData():Promise<void> (also clears the duplicate-decision log)
+- getMatchLogs():Promise<MatchLog[]> / exportMatchLogs():Promise<MatchLogExport> — local-only log of each savePhrase duplicate decision (core/match-log.ts: outcome, rule, normalized keys, up to 5 near misses, logicVersion). Written best-effort after the phrase transaction commits; a log failure never fails the save. Bounded to 30 days and 5,000 rows; not part of exportData/importData.
 - subscribe(onChange:()=>void):()=>void (BroadcastChannel + same-page callbacks)
 
 core/analytics.ts exports:

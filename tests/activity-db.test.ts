@@ -39,7 +39,7 @@ test('backup roundtrip preserves daily records, measured-empty and legacy absenc
   assert.equal(Object.hasOwn((await getData()).sessions.find(value=>value.id==='legacy')!,'activity'),false);
   const opened=indexedDB.open('uchikomi-v1');
   const db=await new Promise<IDBDatabase>((resolve,reject)=>{opened.onsuccess=()=>resolve(opened.result);opened.onerror=()=>reject(opened.error);});
-  assert.equal(db.version,3);db.close();
+  assert.equal(db.version,4);db.close();
 });
 
 test('older or legacy imports cannot erase newer measured activity on an existing session',async()=>{

@@ -252,3 +252,4 @@ body .modal .field input, body .modal .field select { font-size: 13px; }
   body .score-chart svg text, .panel-shell .score-chart svg text { font-size: 32px; }
 }
 .preview-mode{min-height:30px;display:flex;align-items:center;justify-content:space-between;gap:15px;padding:5px 24px;background:#eff1e4;border-bottom:1px solid #dce2cd;color:#63714f;font-size:11px}.preview-mode>span:first-child{font-size:9px;font-weight:600;letter-spacing:.14em}.panel-shell .preview-mode{font-size:10px;padding:6px 16px;gap:10px}@media(max-width:500px){.preview-mode{padding:6px 18px;font-size:10px}}
+.match-log-export{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin:10px 0 6px}.match-log-export small{color:var(--muted);font-size:11px;line-height:1.5}

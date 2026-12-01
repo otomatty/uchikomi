@@ -2,8 +2,11 @@ import type { Attempt, Clause, Phrase } from './types';
 import { splitClauses } from './clauses';
 import { createMatcher, kanaToRoman, normalizeRoman } from './romaji';
 
-const label = (value: string) => value.normalize('NFKC').replace(/\s+/g, '');
-const reading = (value: string) => label(value).replace(/[ァ-ヶ]/g, character => String.fromCharCode(character.charCodeAt(0) - 0x60));
+/** The spelling key used for duplicate detection. */
+export const phraseLabel = (value: string) => value.normalize('NFKC').replace(/\s+/g, '');
+/** The reading key used for duplicate detection (katakana folded to hiragana). */
+export const phraseKana = (value: string) => phraseLabel(value).replace(/[ァ-ヶ]/g, character => String.fromCharCode(character.charCodeAt(0) - 0x60));
+const label = phraseLabel, reading = phraseKana;
 
 /** Unknown readings cannot bridge two different known readings. */
 export function groupDuplicatePhrases(phrases: readonly Phrase[]): Phrase[][] {
