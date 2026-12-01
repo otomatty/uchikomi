@@ -263,8 +263,10 @@ test('phrase form rejects conflicting reading, and duplicate save-to-practice us
   // regardless of how slowly the test runner dispatches them.
   const realNow=performance.now.bind(performance),frozen=realNow();
   performance.now=()=>frozen;
-  try{await type('pearukku');await settled(()=>document.querySelector('.practice-count > span')?.textContent==='02');}
+  try{await type('pearukku');}
   finally{performance.now=realNow;}
+  // Wait with the real clock restored, so settled() can still time out.
+  await settled(()=>document.querySelector('.practice-count > span')?.textContent==='02');
   assert.equal(query('[data-testid="live-peak"]').textContent,'最高 8');
   const data=await db.getData();assert.equal(data.attempts.length,1);assert.equal(data.attempts[0].phraseId,canonical.id);
   assert.ok(data.sessions.some(s=>s.id===data.attempts[0].sessionId));
