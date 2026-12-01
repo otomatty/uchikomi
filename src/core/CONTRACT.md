@@ -13,7 +13,8 @@ core/db.ts exports:
 - updateSettings(patch:Partial<Settings>):Promise<Settings>
 - importData(value:unknown):Promise<void> converts legacy monetary fields and validates before mutation; merges IDs atomically
 - exportData():Promise<AppData & {version:1;exportedAt:number}> validates format/count limits and standalone references before returning a complete, restorable snapshot; does not omit images or records
-- clearData():Promise<void>
+- clearData():Promise<void> (also clears the duplicate-decision log)
+- getMatchLogs():Promise<MatchLog[]> / exportMatchLogs():Promise<MatchLogExport> — local-only log of each savePhrase duplicate decision (core/match-log.ts: outcome, rule, normalized keys, up to 5 near misses, logicVersion). Written in the keyword's own savePhrase transaction, so `seq` follows the keyword commit order across extension pages; log reads/writes never abort that transaction, and if it aborts after the log write began the keyword is saved again once without a log, so a log failure never fails the save. The 5,000-row cap removes the oldest rows by `seq`. `targetPhraseId` is always the canonical ID savePhrase returned. Bounded to 30 days and 5,000 rows (reads exclude expired rows); not part of exportData/importData. updatePhrase edits are not logged yet.
 - subscribe(onChange:()=>void):()=>void (BroadcastChannel + same-page callbacks)
 
 core/analytics.ts exports:
@@ -99,7 +100,7 @@ CaptureStatus adds `activeSessionId`, `latestScore:{sessionId,score,scoreType,co
 
 ## Total-score migration and backup compatibility
 
-The database name remains `uchikomi-v1`; its current IndexedDB schema version is **3**. The total-score conversion was introduced in schema 2 and still runs only for databases older than schema 2. Opening a version 1 database converts sessions and stored settings in the single versionchange transaction, together with the phrase consolidation below. Object stores and indexes are created only if absent. Connections close on `versionchange`; a blocked open reports the need to close the other UCHIKOMI page. If migration validation fails, the upgrade aborts and the old database remains intact. Reopening a version 2 or 3 database does not run the monetary conversion again.
+The database name remains `uchikomi-v1`; its current IndexedDB schema version is **4**; schema 4 adds only the `matchLogs` store and its `at` index. The total-score conversion was introduced in schema 2 and still runs only for databases older than schema 2. Opening a version 1 database converts sessions and stored settings in the single versionchange transaction, together with the phrase consolidation below. Object stores and indexes are created only if absent. Connections close on `versionchange`; a blocked open reports the need to close the other UCHIKOMI page. If migration validation fails, the upgrade aborts and the old database remains intact. Reopening a version 2, 3 or 4 database does not run the monetary conversion again.
 
 Backup format remains `version:1`. Legacy import and the database upgrade use the same conversion: a legacy `scoreType:'profit'` amount becomes `score + course` (the supported course is 10,000 yen); an existing total amount stays unchanged. Pending review candidates follow their own recorded score type. Legacy `scoreProfit` is removed after its corresponding total is checked. Canonical exports contain total-only fields, and reimporting them does not add the course price again. Settings change only their score type: the numeric target, baseline, target date, and all other supported settings are preserved. The defaults remain a 30,000 yen target and an 18,000 yen baseline.
 

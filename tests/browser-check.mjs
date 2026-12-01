@@ -600,7 +600,7 @@ try {
       req.onsuccess=()=>{clearTimeout(timer);const version=req.result.version;req.result.close();resolve(version);};
       req.onerror=()=>{clearTimeout(timer);reject(req.error);};
     }));
-    assert.equal(version,3);assert.match(await app.locator('.goal-bottom').innerText(),/29,740/);
+    assert.equal(version,4);assert.match(await app.locator('.goal-bottom').innerText(),/29,740/);
     await app.getByTestId('nav-growth').click();
     assert.match(await app.locator('.score-chart svg').getAttribute('aria-label'),/29740円/);
     assert.match(await app.locator('.chart-card').innerText(),/食べた金額の合計/);

@@ -30,7 +30,7 @@ test('fresh and previously stored settings use native Escape without changing th
   assert.equal((await getSettings()).replayShortcut, 'Escape');
   assert.equal((await getData()).settings.replayShortcut, 'Escape');
   const { replayShortcut: _, ...legacy } = DEFAULT_SETTINGS;
-  assert.equal(await writeRawSettings({ ...legacy, autoRecord: false, targetScore: 35000 }), 3);
+  assert.equal(await writeRawSettings({ ...legacy, autoRecord: false, targetScore: 35000 }), 4);
   const expected = { ...DEFAULT_SETTINGS, autoRecord: false, targetScore: 35000 };
   assert.deepEqual(await getSettings(), expected);
   assert.deepEqual((await getData()).settings, expected);

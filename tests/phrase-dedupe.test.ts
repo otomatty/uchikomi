@@ -50,7 +50,7 @@ test('v2 duplicates migrate atomically to one phrase with every image, judgement
   assert.deepEqual(merged.seenSources,[{id:'confirmed',count:4},{id:'old',count:3},{id:'recent',count:2}]);
   assert.deepEqual(data.attempts,histories.map(value=>({...value,phraseId:'old'})));
   assert.deepEqual(data.sessions,[session()]);assert.equal(data.settings.autoRecord,false);
-  const db=await requested(indexedDB.open(name));assert.equal(db.version,3);db.close();
+  const db=await requested(indexedDB.open(name));assert.equal(db.version,4);db.close();
   const reload=await import('../src/core/db.ts?phrase-dedupe-reload');
   assert.deepEqual(await reload.getData(),data);
   const backup=await exportData();await importData(backup);
