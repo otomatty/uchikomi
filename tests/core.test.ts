@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createMatcher,kanaToRoman,normalizeRoman } from '../src/core/romaji';
+import { completeTypedPrefix,createMatcher,kanaToRoman,normalizeRoman } from '../src/core/romaji';
 import { analyzePatterns,buildAttempt,choosePractice,summarize } from '../src/core/analytics';
 import { validateImport } from '../src/core/db';
 import { DEFAULT_SETTINGS } from '../src/core/types';
@@ -10,6 +10,21 @@ function phrase(roman='pearukku',reading='ぺあるっく',id='p1'):Phrase{retur
 function type(reading:string,roman:string,typed:string){const m=createMatcher(reading,roman);for(const key of typed)assert.equal(m.feed(key).accepted,true,`${reading}: ${typed} rejected ${key} after ${m.typed}`);assert.equal(m.complete,true,`${reading}: ${typed} incomplete; ${m.display}`);return m;}
 const empty:AppData={phrases:[],attempts:[],sessions:[],settings:{...DEFAULT_SETTINGS}};
 test('normalization handles full-width roman letters, case and curly apostrophe',()=>{assert.equal(normalizeRoman(' ＳＨＩ Ｎ’Ａ '),"shin'a");});
+test('completing a typed prefix preserves the visible spelling', () => {
+  assert.equal(completeTypedPrefix('ほこりでくしゃみれんぱつ', 'dekusyamirenpatu'), 'hokoridekusyamirenpatu');
+});
+test('completing a prefix inside a kana uses the shortest spelling in BFS order', () => {
+  const roman = completeTypedPrefix('しかく', ' ＩＫＡＫＵ ');
+  assert.equal(roman, 'sikaku');
+  type('しかく', '', roman);
+});
+test('prefix completion requires a nonempty suffix, a missing prefix and a supported reading', () => {
+  assert.equal(completeTypedPrefix('しかく', 'shikaku'), null);
+  assert.equal(completeTypedPrefix('んう', 'nwu'), null);
+  assert.equal(completeTypedPrefix('しかく', ''), null);
+  assert.equal(completeTypedPrefix('しかく', 'kak'), null);
+  assert.equal(completeTypedPrefix('ゝかく', 'kaku'), null);
+});
 test('common romanization alternatives share one reading',()=>{
   for(const spelling of ['si','shi','ci'])type('し','shi',spelling);
   for(const spelling of ['ti','chi'])type('ち','chi',spelling);

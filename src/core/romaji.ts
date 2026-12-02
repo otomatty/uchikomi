@@ -104,6 +104,40 @@ function makeGraph(reading:string, fallback:string) {
   }
   return {nodes,end:text.length,kanaAt,usable};
 }
+
+export function completeTypedPrefix(reading: string, visibleRoman: string): string | null {
+  const suffix = normalizeRoman(visibleRoman);
+  if (!suffix) return null;
+  const {nodes, end, usable} = makeGraph(reading, '');
+  if (!usable) return null;
+
+  const matchesSuffix = (start: number): boolean => {
+    let states = new Set([start]);
+    for (const key of suffix) {
+      const nextStates = new Set<number>();
+      for (const state of states) {
+        for (const next of nodes[state].get(key) ?? []) nextStates.add(next);
+      }
+      if (!nextStates.size) return false;
+      states = nextStates;
+    }
+    return states.has(end);
+  };
+
+  // Map iteration visits appended states in BFS order, with the shortest
+  // prefix recorded on the first visit to each state.
+  const prefixes = new Map([[0, '']]);
+  for (const [state, prefix] of prefixes) {
+    if (matchesSuffix(state)) return state === 0 ? null : prefix + suffix;
+    for (const [key, nextStates] of nodes[state]) {
+      for (const next of nextStates) {
+        if (!prefixes.has(next)) prefixes.set(next, prefix + key);
+      }
+    }
+  }
+  return null;
+}
+
 export interface MatchResult { accepted:boolean; complete:boolean; position:number; display:string; }
 export interface RomanMatcher {
   feed(key:string):MatchResult; reset():void;

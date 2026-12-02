@@ -1,4 +1,4 @@
-import { createMatcher } from '../core/romaji';
+import { completeTypedPrefix, createMatcher, normalizeRoman } from '../core/romaji';
 import { normalizeReading, validReading } from './helpers';
 
 export interface ObservedReading {
@@ -12,6 +12,8 @@ export interface ObservedReading {
 export interface ResolvedReading {
   reading: string;
   observedReading: string;
+  roman: string;
+  completedPrefix?: string;
   consistent: boolean;
   confidence: number;
   source: 'reading' | 'title' | 'unverified';
@@ -27,9 +29,8 @@ function matchesRoman(reading: string, roman: string): boolean {
 }
 
 /**
- * Resolve only text visible in the captured frame. Tiny furigana may confuse ぱ
- * and ば; a kana-only title is independent evidence when its full reading agrees
- * with the observed roman line. Kanji readings are never inferred or guessed.
+ * A kana-only title provides independent evidence if tiny furigana is misread.
+ * A prefix restored from either reading requires review.
  */
 export function resolveOcrReading(observed: ObservedReading): ResolvedReading {
   const reading = normalizeReading(observed.reading);
@@ -37,15 +38,31 @@ export function resolveOcrReading(observed: ObservedReading): ResolvedReading {
   const titleReading = normalizeReading(observed.japanese);
   const titleHasReading = validReading(titleReading);
   const titleConsistent = titleHasReading && matchesRoman(titleReading, observed.roman);
+  const titleConfident = Number.isFinite(observed.japaneseConfidence) && Number.isFinite(observed.romanConfidence) &&
+    observed.japaneseConfidence >= 85 && observed.romanConfidence >= 88;
   if (valid && matchesRoman(reading, observed.roman)) {
     // A kana-only title can be checked too. Contradictory visible text remains
     // reviewable even when the smaller furigana happened to be recognized well.
-    return { reading, observedReading: reading, consistent: !titleHasReading || titleConsistent, confidence: observed.readingConfidence, source: 'reading' };
+    return { reading, observedReading: reading, roman: observed.roman, consistent: !titleHasReading || titleConsistent, confidence: observed.readingConfidence, source: 'reading' };
   }
-  if (Number.isFinite(observed.japaneseConfidence) && Number.isFinite(observed.romanConfidence) &&
-      observed.japaneseConfidence >= 85 && observed.romanConfidence >= 88 &&
-      titleConsistent) {
-    return { reading: titleReading, observedReading: reading, consistent: true, confidence: observed.japaneseConfidence, source: 'title' };
+  if (titleConfident && titleConsistent) {
+    return { reading: titleReading, observedReading: reading, roman: observed.roman, consistent: true, confidence: observed.japaneseConfidence, source: 'title' };
   }
-  return { reading: valid ? reading : '', observedReading: reading, consistent: false, confidence: observed.readingConfidence, source: 'unverified' };
+  if (!titleConsistent) {
+    const fromReading = valid ? completeTypedPrefix(reading, observed.roman) : null;
+    const fromTitle = !fromReading && titleHasReading && titleConfident ? completeTypedPrefix(titleReading, observed.roman) : null;
+    const roman = fromReading ?? fromTitle;
+    if (roman) {
+      return {
+        reading: fromReading ? reading : titleReading,
+        observedReading: reading,
+        roman,
+        completedPrefix: roman.slice(0, roman.length - normalizeRoman(observed.roman).length),
+        consistent: false,
+        confidence: fromReading ? observed.readingConfidence : observed.japaneseConfidence,
+        source: fromReading ? 'reading' : 'title',
+      };
+    }
+  }
+  return { reading: valid ? reading : '', observedReading: reading, roman: observed.roman, consistent: false, confidence: observed.readingConfidence, source: 'unverified' };
 }
