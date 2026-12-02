@@ -72,6 +72,20 @@ test('a matching roman suffix is completed from furigana and left for review', (
   });
 });
 
+test('a completed roman spelling is limited to 160 characters', () => {
+  const reading = 'か'.repeat(78) + 'すし';
+  const observed = { ...partial, reading, roman: 'susi' };
+  const atLimit = resolveOcrReading(observed);
+  assert.equal(atLimit.roman, 'ka'.repeat(78) + observed.roman);
+  assert.equal(atLimit.source, 'reading');
+
+  const overLimit = resolveOcrReading({ ...observed, reading: 'あ' + reading });
+  assert.equal(overLimit.roman, observed.roman);
+  assert.equal(overLimit.completedPrefix, undefined);
+  assert.equal(overLimit.consistent, false);
+  assert.equal(overLimit.source, 'unverified');
+});
+
 test('an invalid furigana with a kanji title leaves the visible roman unverified', () => {
   const result = resolveOcrReading({ ...partial, reading: 'ほこりでくしゃみ連発' });
   assert.equal(result.source, 'unverified');

@@ -291,6 +291,10 @@ test('phrase dialog previews duplicates and reports merges for new and edited ke
   await click(query('button[aria-label="通知を閉じる"]'));
 
   await click(query('button[aria-label="みかんを編集"]'));
+  const dialog=query('[role="dialog"]');
+  await click(button('このキーワードを削除',dialog));
+  assert.ok(dialog.querySelector('.delete-confirm'));
+  await click(button('戻る',dialog));
   assert.equal(document.querySelector(notice),null);
   await fillPhrase('りんご','りんご','ringo');
   assert.match(query(notice).textContent??'',/既存のキーワード「りんご（りんご）」/);
@@ -313,6 +317,9 @@ test('practice resets to the saved keyword and uses its canonical ID for every r
   assert.equal(query('.roman-line .typed').textContent,'r');
   await click(query(edit));
   await settled(()=>!!document.querySelector('[role="dialog"]'));
+  const dialog=query('[role="dialog"]');
+  assert.doesNotMatch(dialog.textContent??'',/このキーワードを削除/);
+  assert.equal(dialog.querySelector('.delete-confirm'),null);
   await act(async()=>{window.dispatchEvent(new browserWindow.KeyboardEvent('keydown',{key:'Escape'}));});
   assert.ok(document.querySelector('[role="dialog"]'));
   assert.ok(document.querySelector('.pause-overlay'));
@@ -337,6 +344,14 @@ test('practice resets to the saved keyword and uses its canonical ID for every r
   const attempts=(await db.getData()).attempts;
   assert.equal(attempts.length,5);
   assert.ok(attempts.every(a=>a.phraseId===existing.id&&a.typed==='mikann'&&a.mistakes===0));
+
+  await click(button('もう1セット'));
+  await settled(()=>!!document.querySelector('[data-testid="practice-start"]'));
+  await click(query('[data-testid="practice-start"]'));
+  await settled(()=>!!document.querySelector('.roman-line .cursor'));
+  assert.equal(query('.typing-phrase h1').textContent,'みかん');
+  assert.equal(query('.roman-line').textContent,'mikann');
+  assert.equal(query('.practice-queue > span:nth-child(2)').textContent,'みかん');
 });
 
 test('editing a keyword preserves captures that arrive while its dialog is open',async()=>{

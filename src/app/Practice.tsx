@@ -10,7 +10,7 @@ import { Brand, fmt, Highlight, Spinner, uid, useApp } from './shared';
 import { PhraseDialog } from './Dialogs';
 
 type RunState='ready'|'starting'|'running'|'paused'|'between'|'finished';
-export default function Practice({queue:originalQueue,pattern,onExit,onAgain,onUnsavedChange}:{queue:PracticePhrase[];pattern?:string;onExit:()=>void;onAgain:()=>void;onUnsavedChange?:(unsaved:boolean)=>void}){
+export default function Practice({queue:originalQueue,pattern,onExit,onAgain,onUnsavedChange,onPhraseSaved}:{queue:PracticePhrase[];pattern?:string;onExit:()=>void;onAgain:()=>void;onUnsavedChange?:(unsaved:boolean)=>void;onPhraseSaved?:(saved:Phrase,previousId:string|undefined)=>void}){
   const {notify}=useApp();const [state,setState]=useState<RunState>('ready');const [index,setIndex]=useState(0),[progress,setProgress]=useState(0);
   const [editing,setEditing]=useState(false);
   const [edits,setEdits]=useState(()=>new Map<string,Phrase>());
@@ -67,6 +67,7 @@ export default function Practice({queue:originalQueue,pattern,onExit,onAgain,onU
     prepare(saved);
     pauseAt.current=phraseAt.current;
     setFlash(false);
+    onPhraseSaved?.(saved,previousId);
   };
   useEffect(()=>{onUnsavedChange?.(!!persistenceError&&(resultRef.current.length>0||activityRevision.current>0));},[persistenceError,onUnsavedChange]);
   useEffect(()=>{
@@ -143,6 +144,6 @@ export default function Practice({queue:originalQueue,pattern,onExit,onAgain,onU
     {persistenceError&&<p className="inline-error" role="alert">{persistenceError}</p>}<div className="practice-bottom"><div className="live-speed" title="直近1秒間に押したキーの数（ミスを含む）"><span className="muted">いまの打鍵</span><strong data-testid="live-kps" aria-live="off">{live.kps}<small>key/s</small></strong><span className="muted live-peak" data-testid="live-peak">最高 {live.peak}</span></div><div><span className="muted">正確率</span><strong>{results.length?accuracy.toFixed(1):'—'}<small>%</small></strong></div><div><span className="muted">入力速度</span><strong>{results.length?kps.toFixed(2):'—'}<small>key/s</small></strong></div><button className="text-button muted" data-practice-pause onClick={state==='paused'?resume:pause} disabled={state!=='running'&&state!=='paused'}><CirclePause size={16}/><kbd>Esc</kbd>一時停止</button></div>
     <div className={`practice-queue${concealed?' concealed':''}`}><span>このセット</span>{queue.slice(index+1,index+4).map((p,i)=><span key={p.id+i} aria-hidden={concealed||undefined}>{p.text}</span>)}{index+4<queue.length&&<span>+{queue.length-index-4}</span>}</div>
   </>}
-  {editing&&<PhraseDialog phrase={phrase} onClose={()=>setEditing(false)} onSaved={applyEdit}/>}
+  {editing&&<PhraseDialog phrase={phrase} onClose={()=>setEditing(false)} onSaved={applyEdit} allowDelete={false}/>}
   </div>;
 }

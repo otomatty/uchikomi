@@ -1,6 +1,8 @@
 import { completeTypedPrefix, createMatcher, normalizeRoman } from '../core/romaji';
 import { normalizeReading, validReading } from './helpers';
 
+const MAX_COMPLETED_ROMAN = 160;
+
 export interface ObservedReading {
   japanese: string;
   reading: string;
@@ -52,7 +54,7 @@ export function resolveOcrReading(observed: ObservedReading): ResolvedReading {
     const fromReading = valid ? completeTypedPrefix(reading, observed.roman) : null;
     const fromTitle = !fromReading && titleHasReading && titleConfident ? completeTypedPrefix(titleReading, observed.roman) : null;
     const roman = fromReading ?? fromTitle;
-    if (roman) {
+    if (roman && roman.length <= MAX_COMPLETED_ROMAN) {
       return {
         reading: fromReading ? reading : titleReading,
         observedReading: reading,
