@@ -538,12 +538,15 @@ async function recognize(candidate: Candidate) {
   });
   const confidence = Math.round(Math.min(jpResult.data.confidence, romanResult.data.confidence, resolved.confidence));
   const verified = confidence >= 82 && jpResult.data.confidence >= 85 && romanResult.data.confidence >= 88 && resolved.consistent;
+  const tags = [];
+  if (resolved.source === 'title') tags.push('よみを表記から確認');
+  if (resolved.completedPrefix) tags.push('打ちかけを補完');
   // Historical confirmation of a canonical phrase must not upgrade this frame's OCR.
   candidate.observationReliable = verified;
   candidate.pendingPhrase = { value: {
-    id: crypto.randomUUID(), text, reading: resolved.reading, roman,
+    id: crypto.randomUUID(), text, reading: resolved.reading, roman: resolved.roman,
     source: 'capture', confidence, verified, capturedAt: candidate.at, lastSeenAt: candidate.at, seenCount: 1,
-    screenshot: candidate.screenshot, tags: resolved.source === 'title' ? ['よみを表記から確認'] : undefined,
+    screenshot: candidate.screenshot, tags: tags.length ? tags : undefined,
   }, counted: false, sessionSaved: false };
   unfinishedCandidates.add(candidate);
   await persistCandidatePhrase(candidate);

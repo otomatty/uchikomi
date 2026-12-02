@@ -1,16 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Check, CheckCheck, CirclePause, CornerDownLeft, Keyboard, Play, RotateCcw, X } from 'lucide-react';
-import type { Attempt, KeyStroke, PracticePhrase, Session } from '../core/types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, Check, CheckCheck, CirclePause, CornerDownLeft, Keyboard, Pencil, Play, RotateCcw, X } from 'lucide-react';
+import type { Attempt, KeyStroke, Phrase, PracticePhrase, Session } from '../core/types';
 import { createMatcher } from '../core/romaji';
 import { buildAttempt } from '../core/analytics';
 import { TrainingActivity } from '../core/activity';
 import { LiveSpeed } from '../core/live-speed';
 import { saveAttempt, saveSession } from '../core/db';
 import { Brand, fmt, Highlight, Spinner, uid, useApp } from './shared';
+import { PhraseDialog } from './Dialogs';
 
 type RunState='ready'|'starting'|'running'|'paused'|'between'|'finished';
-export default function Practice({queue,pattern,onExit,onAgain,onUnsavedChange}:{queue:PracticePhrase[];pattern?:string;onExit:()=>void;onAgain:()=>void;onUnsavedChange?:(unsaved:boolean)=>void}){
+export default function Practice({queue:originalQueue,pattern,onExit,onAgain,onUnsavedChange,onPhraseSaved}:{queue:PracticePhrase[];pattern?:string;onExit:()=>void;onAgain:()=>void;onUnsavedChange?:(unsaved:boolean)=>void;onPhraseSaved?:(saved:Phrase,previousId:string|undefined)=>void}){
   const {notify}=useApp();const [state,setState]=useState<RunState>('ready');const [index,setIndex]=useState(0),[progress,setProgress]=useState(0);
+  const [editing,setEditing]=useState(false);
+  const [edits,setEdits]=useState(()=>new Map<string,Phrase>());
+  const queue=useMemo<PracticePhrase[]>(()=>originalQueue.map(p=>p.clause?p:edits.get(p.id)??p),[originalQueue,edits]);
   const [display,setDisplay]=useState(queue[0]?.roman||'');const [flash,setFlash]=useState(false),[ime,setIme]=useState(false);
   const [results,setResults]=useState<Attempt[]>([]),[saving,setSaving]=useState(false),[seconds,setSeconds]=useState(0),[persistenceError,setPersistenceError]=useState('');
   const session=useRef({id:uid(),at:Date.now()});const matcher=useRef(createMatcher(queue[0]?.reading||'',queue[0]?.roman||''));
@@ -37,16 +41,34 @@ export default function Practice({queue,pattern,onExit,onAgain,onUnsavedChange}:
     catch{if(mounted.current)setPersistenceError('練習記録を保存できていません。終了時に再試行します。');if(!checkpointWarned.current){checkpointWarned.current=true;notify('練習記録を保存できませんでした。','error');}}
     finally{if(!force)checkpointPending.current=false;}
   };
-  const prepare=(i:number)=>{matcher.current=createMatcher(queue[i].reading,queue[i].roman);setDisplay(matcher.current.display);setProgress(0);strokes.current=[];phraseAt.current=Date.now();paused.current=0;setIme(false);};
+  const prepare=(target:PracticePhrase)=>{matcher.current=createMatcher(target.reading,target.roman);setDisplay(matcher.current.display);setProgress(0);strokes.current=[];phraseAt.current=Date.now();paused.current=0;setIme(false);};
   const start=async()=>{
     if(stateRef.current!=='ready')return;changeState('starting');setPersistenceError('');
     session.current={id:uid(),at:Date.now()};savedIds.current.clear();finishTask.current=null;exiting.current=false;setSeconds(0);
     liveSpeed.current.reset();setLive({kps:0,peak:0});activity.current=new TrainingActivity();activityRevision.current=savedActivityRevision.current=0;checkpointPending.current=checkpointWarned.current=false;
-    try{await saveSession(sessionValue([]));if(!mounted.current||exiting.current)return;prepare(0);changeState('running');surface.current?.focus();}
+    try{await saveSession(sessionValue([]));if(!mounted.current||exiting.current)return;prepare(queue[0]);changeState('running');surface.current?.focus();}
     catch{changeState('ready');setPersistenceError('練習記録を保存できません。空き容量を確認して再試行してください。');notify('練習を開始できませんでした。','error');}
   };
   const pause=()=>{if(stateRef.current==='running'){pauseAt.current=Date.now();activity.current.break();setSeconds(Math.floor(activity.current.snapshot().reduce((sum,row)=>sum+row.activeMs,0)/1000));changeState('paused');void checkpoint(true);}};
   const resume=()=>{if(stateRef.current!=='paused')return;const duration=Date.now()-pauseAt.current;paused.current+=duration;changeState('running');surface.current?.focus();};
+  const editPhrase=()=>{
+    if(stateRef.current!=='running'&&stateRef.current!=='paused')return;
+    pause();
+    setEditing(true);
+  };
+  const applyEdit=(saved:Phrase,previousId:string|undefined)=>{
+    setEdits(current=>{
+      const next=new Map(current);
+      next.set(saved.id,saved);
+      if(previousId)next.set(previousId,saved);
+      for(const source of saved.seenSources??[])next.set(source.id,saved);
+      return next;
+    });
+    prepare(saved);
+    pauseAt.current=phraseAt.current;
+    setFlash(false);
+    onPhraseSaved?.(saved,previousId);
+  };
   useEffect(()=>{onUnsavedChange?.(!!persistenceError&&(resultRef.current.length>0||activityRevision.current>0));},[persistenceError,onUnsavedChange]);
   useEffect(()=>{
     mounted.current=true;
@@ -69,6 +91,7 @@ export default function Practice({queue,pattern,onExit,onAgain,onUnsavedChange}:
   const retrySave=async()=>{setSaving(true);try{await persist(resultRef.current,Date.now());setPersistenceError('');notify('復習結果を保存しました');}catch{setPersistenceError('まだ保存できません。空き容量を確認して再試行してください。');}finally{setSaving(false);}};
   useEffect(()=>{
     const handle=async(e:KeyboardEvent)=>{
+      if(editing)return;
       const currentState=stateRef.current;
       if(e.key==='Escape'&&!e.repeat){e.preventDefault();if(currentState==='running')pause();else if(currentState==='paused')resume();return;}
       if(e.target instanceof HTMLButtonElement || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)return;
@@ -93,10 +116,10 @@ export default function Practice({queue,pattern,onExit,onAgain,onUnsavedChange}:
         try{await persist(list);}catch{setPersistenceError('一部の結果を保存できていません。終了時に再試行します。');notify('この語句の結果を保存できませんでした。','error');}
         if(!mounted.current||exiting.current)return;
         if(index+1>=queue.length){void finish(list);return;}
-        timer.current=setTimeout(()=>{if(!mounted.current||exiting.current)return;setIndex(i=>i+1);prepare(index+1);if(document.hidden||!document.hasFocus()){pauseAt.current=Date.now();changeState('paused');}else changeState('running');},300);
+        timer.current=setTimeout(()=>{if(!mounted.current||exiting.current)return;setIndex(i=>i+1);prepare(queue[index+1]);if(document.hidden||!document.hasFocus()){pauseAt.current=Date.now();changeState('paused');}else changeState('running');},300);
       }
     };window.addEventListener('keydown',handle);return()=>window.removeEventListener('keydown',handle);
-  },[index,phrase,queue]);
+  },[editing,index,phrase,queue]);
   const totalKeys=results.reduce((n,a)=>n+a.correctKeys,0),totalErrors=results.reduce((n,a)=>n+a.mistakes,0),totalMs=results.reduce((n,a)=>n+a.durationMs,0);
   const accuracy=totalKeys+totalErrors?100*totalKeys/(totalKeys+totalErrors):100;
   const kps=totalMs?totalKeys/(totalMs/1000):0;
@@ -110,6 +133,7 @@ export default function Practice({queue,pattern,onExit,onAgain,onUnsavedChange}:
     <div className="practice-progress" aria-label={`${index+1}語目、全${queue.length}語`}><div style={{width:`${index/queue.length*100}%`}}/></div>
     <div className={`typing-stage ${flash?'mistake':''} ${state==='paused'?'paused':''}`} tabIndex={0} ref={surface} data-testid="practice-input" aria-label="タイピング練習。半角英数で入力。Escapeで一時停止。" onClick={()=>surface.current?.focus()}>
       <div className="practice-count"><span>{String(index+1).padStart(2,'0')}</span><span>/ {String(queue.length).padStart(2,'0')}</span></div>
+      {!phrase.clause&&!concealed&&<button className="text-button practice-edit-phrase" data-testid="practice-edit-phrase" disabled={state==='between'} onClick={editPhrase}><Pencil size={14}/>キーワードを修正</button>}
       {pattern&&<div className="focus-badge"><span/>重点トレーニング <strong className="mono">{pattern}</strong></div>}
       <div className={`typing-phrase${concealed?' concealed':''}`}>{concealed&&<div className="phrase-cover" data-testid="phrase-cover"><span className="phrase-cover-mark" aria-hidden="true">• • •</span><span>キーワードは開始すると表示されます</span></div>}<p className="kana">{phrase.reading||'\u00a0'}</p><h1>{phrase.text}</h1><div className="roman-line" aria-label={`${display}、${progress}文字入力済み`}>{display.split('').map((char,i)=><span key={i} className={`${i<progress?'typed':''} ${i===progress&&state==='running'?'cursor':''} ${pattern&&display.indexOf(pattern)>=0&&i>=display.indexOf(pattern)&&i<display.indexOf(pattern)+pattern.length?'focus-letter':''}`}>{char===' '?'\u00a0':char}</span>)}</div></div>
       {state==='ready'&&<div className="practice-ready"><button className="button primary" data-testid="practice-start" onClick={()=>void start()}><Play size={17} fill="currentColor"/>練習をはじめる</button><span className="key-hint"><kbd>Space</kbd> でも開始</span></div>}
@@ -120,5 +144,6 @@ export default function Practice({queue,pattern,onExit,onAgain,onUnsavedChange}:
     {persistenceError&&<p className="inline-error" role="alert">{persistenceError}</p>}<div className="practice-bottom"><div className="live-speed" title="直近1秒間に押したキーの数（ミスを含む）"><span className="muted">いまの打鍵</span><strong data-testid="live-kps" aria-live="off">{live.kps}<small>key/s</small></strong><span className="muted live-peak" data-testid="live-peak">最高 {live.peak}</span></div><div><span className="muted">正確率</span><strong>{results.length?accuracy.toFixed(1):'—'}<small>%</small></strong></div><div><span className="muted">入力速度</span><strong>{results.length?kps.toFixed(2):'—'}<small>key/s</small></strong></div><button className="text-button muted" data-practice-pause onClick={state==='paused'?resume:pause} disabled={state!=='running'&&state!=='paused'}><CirclePause size={16}/><kbd>Esc</kbd>一時停止</button></div>
     <div className={`practice-queue${concealed?' concealed':''}`}><span>このセット</span>{queue.slice(index+1,index+4).map((p,i)=><span key={p.id+i} aria-hidden={concealed||undefined}>{p.text}</span>)}{index+4<queue.length&&<span>+{queue.length-index-4}</span>}</div>
   </>}
+  {editing&&<PhraseDialog phrase={phrase} onClose={()=>setEditing(false)} onSaved={applyEdit} allowDelete={false}/>}
   </div>;
 }

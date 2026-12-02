@@ -179,6 +179,7 @@ test('practice a weak clause alone, retain its parent on backup restore, and reo
   await click(query('[data-testid="practice-start"]'));
   for (let i=0; i<5; i++) {
     await settled(()=>Number(document.querySelector('.practice-count > span')?.textContent)===i+1 && !!document.querySelector('.roman-line .cursor'));
+    assert.equal(document.querySelector('[data-testid="practice-edit-phrase"]'),null);
     assert.equal(query('.typing-phrase h1').textContent,'口が');
     await type(i%2 ? 'kuchiga' : 'kutiga');
   }
@@ -270,6 +271,87 @@ test('phrase form rejects conflicting reading, and duplicate save-to-practice us
   assert.equal(query('[data-testid="live-peak"]').textContent,'最高 8');
   const data=await db.getData();assert.equal(data.attempts.length,1);assert.equal(data.attempts[0].phraseId,canonical.id);
   assert.ok(data.sessions.some(s=>s.id===data.attempts[0].sessionId));
+});
+
+test('phrase dialog previews duplicates and reports merges for new and edited keywords',async()=>{
+  const original=phrase('first','みかん','みかん','mikann');
+  const other={...phrase('second','りんご','りんご','ringo'),capturedAt:original.capturedAt+1000};
+  await db.savePhrase(original);await db.savePhrase(other);
+  await mount();await navigateWords();await openAdd();
+  const notice='[data-testid="phrase-duplicate-notice"]';
+  const message='既存のキーワード「みかん（みかん）」と同じです。保存すると 1 つにまとめ、入力記録も引き継ぎます。';
+  assert.equal(document.querySelector(notice),null);
+  await fillPhrase('果物','みかん','mikann');
+  assert.equal(document.querySelector(notice),null);
+  await fillPhrase('みかん','みかん','mikann');
+  assert.equal(query(notice).textContent,message);
+  assert.equal(button('保存').disabled,false);
+  await click(button('保存'));await settled(()=>!document.querySelector('[role="dialog"]'));
+  assert.equal(query('.toast > span:nth-child(2)').textContent,'既存のキーワード「みかん」にまとめました');
+  await click(query('button[aria-label="通知を閉じる"]'));
+
+  await click(query('button[aria-label="みかんを編集"]'));
+  const dialog=query('[role="dialog"]');
+  await click(button('このキーワードを削除',dialog));
+  assert.ok(dialog.querySelector('.delete-confirm'));
+  await click(button('戻る',dialog));
+  assert.equal(document.querySelector(notice),null);
+  await fillPhrase('りんご','りんご','ringo');
+  assert.match(query(notice).textContent??'',/既存のキーワード「りんご（りんご）」/);
+  await click(button('保存'));await settled(()=>!document.querySelector('[role="dialog"]'));
+  assert.equal(query('.toast > span:nth-child(2)').textContent,'既存のキーワード「りんご」にまとめました');
+  assert.deepEqual((await db.getData()).phrases.map(p=>p.id),[original.id]);
+});
+
+test('practice resets to the saved keyword and uses its canonical ID for every repeat',async()=>{
+  const original=phrase('practice-original','りんご','りんご','ringo');
+  const existing={...phrase('practice-existing','みかん','みかん','mikann'),capturedAt:original.capturedAt-1000};
+  await db.savePhrase(original);await db.savePhrase(existing);
+  await mount();await navigateWords();
+  await click(query('button[aria-label="りんごを復習"]'));
+  const edit='[data-testid="practice-edit-phrase"]';
+  assert.equal(document.querySelector(edit),null);
+  await click(query('[data-testid="practice-start"]'));
+  await settled(()=>!!document.querySelector('.roman-line .cursor'));
+  await type('r');
+  assert.equal(query('.roman-line .typed').textContent,'r');
+  await click(query(edit));
+  await settled(()=>!!document.querySelector('[role="dialog"]'));
+  const dialog=query('[role="dialog"]');
+  assert.doesNotMatch(dialog.textContent??'',/このキーワードを削除/);
+  assert.equal(dialog.querySelector('.delete-confirm'),null);
+  await act(async()=>{window.dispatchEvent(new browserWindow.KeyboardEvent('keydown',{key:'Escape'}));});
+  assert.ok(document.querySelector('[role="dialog"]'));
+  assert.ok(document.querySelector('.pause-overlay'));
+  await closeModal();
+  assert.equal(query('.roman-line .typed').textContent,'r');
+
+  await click(query(edit));await fillPhrase('みかん','みかん','mikann');
+  await click(button('保存'));await settled(()=>!document.querySelector('[role="dialog"]'));
+  assert.ok(document.querySelector('.pause-overlay'));
+  assert.equal(query('.typing-phrase h1').textContent,'みかん');
+  assert.equal(query('.roman-line').textContent,'mikann');
+  assert.equal(document.querySelector('.roman-line .typed'),null);
+  assert.equal(query('.practice-queue > span:nth-child(2)').textContent,'みかん');
+  await click(button('再開する'));
+  for(let i=0;i<5;i++){
+    await settled(()=>Number(document.querySelector('.practice-count > span')?.textContent)===i+1&&!!document.querySelector('.roman-line .cursor'));
+    assert.equal(query('.typing-phrase h1').textContent,'みかん');
+    await type('mikann');
+  }
+  await settled(()=>!!document.querySelector('[data-testid="practice-complete"]'));
+  assert.equal(document.querySelector(edit),null);
+  const attempts=(await db.getData()).attempts;
+  assert.equal(attempts.length,5);
+  assert.ok(attempts.every(a=>a.phraseId===existing.id&&a.typed==='mikann'&&a.mistakes===0));
+
+  await click(button('もう1セット'));
+  await settled(()=>!!document.querySelector('[data-testid="practice-start"]'));
+  await click(query('[data-testid="practice-start"]'));
+  await settled(()=>!!document.querySelector('.roman-line .cursor'));
+  assert.equal(query('.typing-phrase h1').textContent,'みかん');
+  assert.equal(query('.roman-line').textContent,'mikann');
+  assert.equal(query('.practice-queue > span:nth-child(2)').textContent,'みかん');
 });
 
 test('editing a keyword preserves captures that arrive while its dialog is open',async()=>{

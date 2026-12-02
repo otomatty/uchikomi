@@ -95,6 +95,23 @@ body .session-done, body .result-stats strong,
 body .pause-overlay h2 { color: var(--green); }
 body .inline-error, body .error-banner,
 body .delete-confirm > p { color: var(--danger-ink) !important; }
+.field-notice {
+  color: var(--amber-ink);
+  background: #f6f0df;
+  border-radius: 6px;
+  margin-bottom: 15px;
+  padding: 9px 11px;
+  font-size: 12px;
+  line-height: 1.8;
+}
+.practice-edit-phrase {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  padding: 2px 4px;
+  color: var(--muted);
+}
 body .field input::placeholder, body .word-search input::placeholder,
 body .score-entry input::placeholder { color: var(--muted); opacity: 1; }
 body .word-state.verified, body .recent-mark.verified { color: var(--green); }

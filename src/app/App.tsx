@@ -71,6 +71,12 @@ export default function App(){
     const ids = params.get('ids')?.split(',');
     startPractice(params.get('pattern')||undefined,phrase,ids?data.phrases.filter(p=>ids.includes(p.id)):undefined);
   },[loaded]);
+  const updatePracticeQueue=(saved:Phrase,previousId:string|undefined)=>{
+    const ids=new Set(saved.seenSources?.map(source=>source.id));
+    ids.add(saved.id);
+    if(previousId)ids.add(previousId);
+    setQueue(q=>q.map(phrase=>!phrase.clause&&ids.has(phrase.id)?saved:phrase));
+  };
   const open=async()=>{try{await openGame();}catch(e){notify((e as Error).message,'error');}};
   if(!loaded)return <div className="app-loading"><Brand/><Spinner size={22}/></div>;
   return <div className={`app-shell ${isPanel?'panel-shell':''}`} data-testid="app-shell">
@@ -88,7 +94,7 @@ export default function App(){
       </>}
       {view==='words'&&<WordsView patterns={patterns} filter={filter} setFilter={setFilter} onEdit={phrase=>setDialog({type:'phrase',phrase})} onNew={()=>setDialog({type:'phrase'})} onPractice={startPractice}/>}
       {view==='growth'&&<><div className="page-heading"><div><Eyebrow>YOUR PROGRESS</Eyebrow><h1>積み重ねは、見える。</h1><p>記録を重ねるほど、変化がはっきり。</p></div><button className="button secondary" onClick={()=>setDialog({type:'score'})}><Plus size={17}/>スコアを記録</button></div><div className="quick-stats growth-stats"><Stat label="自己ベスト" value={stats.best===null?'—':fmt(stats.best)} unit="円" icon={<Flag size={17}/>}/><Stat label="直近5回の中央値" value={stats.median===null?'—':fmt(stats.median)} unit="円" icon={<TrendingUp size={17}/>}/><Stat label="復習したキーワード" value={String(stats.practiceCount)} unit="語" icon={<Check size={17}/>}/></div><DailyTraining data={data}/><section className="chart-card"><SectionTitle title="スコアの推移"><span className="small-tag">食べた金額の合計</span></SectionTitle><ScoreChart sessions={data.sessions} target={data.settings.targetScore} onRecord={()=>setDialog({type:'score'})} compact={isPanel}/></section><section className="improvement-section"><SectionTitle title="文字の組み合わせの変化"/>{patterns.filter(p=>p.improvement!==null).length?<div className="improvement-list">{patterns.filter(p=>p.improvement!==null).sort((a,b)=>(b.improvement??0)-(a.improvement??0)).slice(0,8).map(p=><div key={p.pattern}><strong className="mono">{p.pattern}</strong><span>{Math.round(p.previousMedianMs!)}<ArrowRight size={12}/>{Math.round(p.medianMs)}<small>ms</small></span><span className={p.improvement!>=0?'green-text':'orange-text'}>{p.improvement!>=0?<ArrowDownRight size={16}/>:<ArrowUpRight size={16}/>} {Math.abs(p.improvement!).toFixed(0)}% {p.improvement!>=0?'短縮':'増加'}</span><button className="icon-button" aria-label={`${p.pattern}を復習`} onClick={()=>startPractice(p.pattern)}><Play size={16}/></button></div>)}</div>:<div className="quiet-empty"><AudioLines size={23}/><p>同じ組み合わせの記録が増えると、<br/>入力間隔の変化がここに表示されます。</p></div>}</section><section><SectionTitle title="プレイ履歴"/><RecentList sessions={data.sessions} phrases={[]} onPhrase={()=>{}} onScore={s=>setDialog({type:'score',session:s})} long/></section></>}
-      {view==='practice'&&<Practice key={practiceKey} onUnsavedChange={setPracticeUnsaved} queue={queue} pattern={pattern} onExit={()=>{setPracticeUnsaved(false);navigate('growth',true);}} onAgain={()=>{setPracticeUnsaved(false);setPracticeKey(k=>k+1);}}/>}
+      {view==='practice'&&<Practice key={practiceKey} onUnsavedChange={setPracticeUnsaved} queue={queue} pattern={pattern} onPhraseSaved={updatePracticeQueue} onExit={()=>{setPracticeUnsaved(false);navigate('growth',true);}} onAgain={()=>{setPracticeUnsaved(false);setPracticeKey(k=>k+1);}}/>}
       {!isPanel&&view!=='practice'&&<footer className="page-footer"><span>ONE KEY AT A TIME.</span><span><span className="footer-dot"/>あなたの記録は、この端末に。</span></footer>}
       </div>
       {(isPanel||view!=='practice')&&<nav className={isPanel?'panel-nav':'mobile-nav'} aria-label="パネルナビゲーション">{NAV.map(n=><button key={n.id} aria-current={view===n.id?'page':undefined} className={view===n.id?'active':''} onClick={()=>{setFilter('');navigate(n.id);}}><n.icon size={18}/><span>{n.short}</span></button>)}</nav>}
